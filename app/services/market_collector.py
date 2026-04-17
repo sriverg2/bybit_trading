@@ -27,6 +27,7 @@ from app.services.bybit_market import (
     MarketDataEvent,
     MarketEventKind,
 )
+from app.services.runtime_state import RuntimeStateError, RuntimeStateStore
 
 LOGGER = logging.getLogger(__name__)
 MIN_READY_CANDLES = 2
@@ -216,11 +217,13 @@ class MarketCollectorService:
         timeframes: list[MarketTimeframe],
         config: MarketCollectorConfig | None = None,
         client: MarketDataClient | None = None,
+        runtime_state: RuntimeStateStore | None = None,
     ) -> None:
         self._symbols = list(symbols)
         self._timeframes = list(dict.fromkeys(timeframes))
         self._config = config or MarketCollectorConfig()
         self._client = client or BybitPublicMarketDataClient(self._config)
+        self._runtime_state = runtime_state
         self._stale_after = timedelta(seconds=self._config.stale_after_seconds)
         self._store = InMemoryMarketSnapshotStore(
             symbols=self._symbols,
@@ -239,7 +242,10 @@ class MarketCollectorService:
     async def start(self) -> None:
         """Start the background collector task."""
 
-        if not self._config.enabled or self._task is not None:
+        if not self._config.enabled:
+            self._publish_service_state("disabled")
+            return
+        if self._task is not None:
             return
         self._set_connection_status(MarketConnectionStatus.CONNECTING)
         self._task = asyncio.create_task(self._run(), name="market-collector")
@@ -264,6 +270,7 @@ class MarketCollectorService:
             self._last_successful_message_at = event.received_at
         if event.kind in {MarketEventKind.TICKER, MarketEventKind.KLINE}:
             self._store.apply_event(event)
+            self._publish_market_runtime_state(event)
 
     def get_candles(self, symbol: str, timeframe: MarketTimeframe, limit: int | None = None) -> list[Candle]:
         """Return normalized candles for downstream services."""
@@ -406,6 +413,7 @@ class MarketCollectorService:
         if any(candles_by_timeframe for candles_by_timeframe in snapshots.values()):
             with self._state_lock:
                 self._last_successful_message_at = snapshot_time
+            self._publish_bootstrap_runtime_state(snapshot_time)
 
     async def _consume_connection(self, connection) -> None:
         ping_interval = timedelta(seconds=self._config.ping_interval_seconds)
@@ -455,11 +463,13 @@ class MarketCollectorService:
         with self._state_lock:
             self._connected_at = utc_now()
             self._connection_status = MarketConnectionStatus.CONNECTED
+        self._publish_service_state(MarketConnectionStatus.CONNECTED.value)
 
     def _register_reconnect(self, exc: Exception) -> None:
         with self._state_lock:
             self._reconnect_count += 1
             self._connection_status = MarketConnectionStatus.RECONNECTING
+        self._publish_service_state(MarketConnectionStatus.RECONNECTING.value)
         LOGGER.warning("Market collector reconnect scheduled: %s", exc)
 
     def _reconnect_delay(self) -> float:
@@ -471,6 +481,69 @@ class MarketCollectorService:
     def _set_connection_status(self, status: MarketConnectionStatus) -> None:
         with self._state_lock:
             self._connection_status = status
+        self._publish_service_state(status.value)
+
+    def _publish_market_runtime_state(self, event: MarketDataEvent) -> None:
+        if self._runtime_state is None or event.symbol is None:
+            return
+
+        snapshot = self._store.get_snapshot(event.symbol, event.received_at)
+        if snapshot is None:
+            return
+
+        try:
+            self._runtime_state.mark_latest_market_snapshot(event.received_at)
+            self._runtime_state.mark_symbol_market_snapshot(event.symbol, event.received_at)
+            self._runtime_state.set_symbol_marker(
+                event.symbol,
+                "snapshot_ready",
+                value=snapshot.is_ready,
+                observed_at=event.received_at,
+            )
+        except RuntimeStateError as exc:
+            LOGGER.warning("Market collector could not publish runtime freshness for %s: %s", event.symbol, exc)
+
+    def _publish_bootstrap_runtime_state(self, snapshot_time: datetime) -> None:
+        if self._runtime_state is None:
+            return
+
+        try:
+            self._runtime_state.mark_latest_market_snapshot(snapshot_time)
+            for symbol in self._symbols:
+                snapshot = self._store.get_snapshot(symbol, snapshot_time)
+                if snapshot is None or snapshot.last_updated_at is None:
+                    continue
+                self._runtime_state.mark_symbol_market_snapshot(symbol, snapshot.last_updated_at)
+                self._runtime_state.set_symbol_marker(
+                    symbol,
+                    "snapshot_ready",
+                    value=snapshot.is_ready,
+                    observed_at=snapshot.last_updated_at,
+                )
+        except RuntimeStateError as exc:
+            LOGGER.warning("Market collector could not publish bootstrap runtime freshness: %s", exc)
+
+    def _publish_service_state(self, status: str) -> None:
+        if self._runtime_state is None:
+            return
+
+        with self._state_lock:
+            reconnect_count = self._reconnect_count
+            connection_status = self._connection_status.value
+        try:
+            self._runtime_state.set_service_state(
+                "market_collector",
+                status=status,
+                details={
+                    "enabled": self._config.enabled,
+                    "reconnect_count": reconnect_count,
+                    "tracked_symbols": len(self._symbols),
+                    "tracked_timeframes": len(self._timeframes),
+                    "connection_status": connection_status,
+                },
+            )
+        except RuntimeStateError as exc:
+            LOGGER.warning("Market collector could not publish service state %s: %s", status, exc)
 
     def _age_seconds(self, timestamp: datetime | None, now: datetime) -> int | None:
         if timestamp is None:

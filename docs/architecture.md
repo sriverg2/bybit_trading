@@ -36,7 +36,7 @@ Sends user-visible alerts and summaries.
 Aggregates cost/usage and applies budget policies.
 
 ### supervisor
-Maintains runtime state and emergency controls.
+Maintains runtime state and emergency controls. Active pause/resume flags, emergency-stop state, service coordination state, freshness markers, and lightweight locks are coordinated through Redis-backed runtime state helpers rather than ad hoc cache access.
 
 ## Data principles
 - All trade decisions are persisted.
@@ -44,3 +44,5 @@ Maintains runtime state and emergency controls.
 - Cost accounting is first-class.
 - Downstream services consume normalized market snapshots rather than raw exchange payloads.
 - No service may bypass risk_guard.
+- PostgreSQL remains the durable system of record for historical trades, decisions, and model logs.
+- Redis is reserved for ephemeral runtime coordination such as supervisor flags, service liveness hints, snapshot freshness markers, and short-lived symbol locks.

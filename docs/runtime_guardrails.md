@@ -22,6 +22,8 @@ The system must be able to:
 - keep collecting market data
 - alert via Telegram
 - downgrade to cheaper model or suspend decisioning if cost limits are reached
+- coordinate active pause/emergency flags, freshness markers, and short-lived runtime locks through Redis-backed ephemeral state
+- preserve durable decision, trade, and cost history in PostgreSQL rather than Redis
 
 ## Failure handling
 If any of these happen, prefer safe degradation:
@@ -29,5 +31,6 @@ If any of these happen, prefer safe degradation:
 - invalid schema
 - budget threshold breach
 - market data stale
+- Redis/runtime-state unavailable for coordination
 - DB unavailable
 - excessive signal churn

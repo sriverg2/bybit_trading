@@ -222,6 +222,15 @@ class SupervisorConfig(BaseModel):
     reject_signals_when_paused: bool = True
 
 
+class RuntimeStateConfig(BaseModel):
+    """Redis-backed runtime state configuration."""
+
+    key_prefix: str = "bybit:runtime"
+    freshness_marker_ttl_seconds: int = Field(default=180, gt=0)
+    symbol_marker_ttl_seconds: int = Field(default=300, gt=0)
+    decision_lock_ttl_seconds: int = Field(default=30, gt=0)
+
+
 class RuntimeConfig(BaseModel):
     """YAML-backed runtime configuration."""
 
@@ -234,6 +243,15 @@ class RuntimeConfig(BaseModel):
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
     telegram: TelegramTransportConfig = Field(default_factory=TelegramTransportConfig)
     supervisor: SupervisorConfig = Field(default_factory=SupervisorConfig)
+    runtime_state: RuntimeStateConfig = Field(default_factory=RuntimeStateConfig)
+
+    @model_validator(mode="after")
+    def validate_runtime_state(self) -> "RuntimeConfig":
+        """Keep Redis freshness markers alive long enough to detect staleness."""
+
+        if self.runtime_state.freshness_marker_ttl_seconds <= self.market_collector.stale_after_seconds:
+            raise ValueError("runtime_state.freshness_marker_ttl_seconds must exceed market_collector.stale_after_seconds")
+        return self
 
     @classmethod
     def from_yaml(cls, config_path: str) -> "RuntimeConfig":

@@ -85,6 +85,7 @@ The repository now includes:
 - SQLAlchemy models and Alembic migration
 - YAML + environment configuration loading
 - Bybit V5 public market collector with normalized ticker/candle snapshots
+- Redis-backed runtime state for supervisor controls, freshness markers, and short-lived symbol coordination
 - LLM provider abstraction with concrete OpenAI/OpenRouter clients plus a mock provider
 - deterministic risk guard and paper executor
 - Telegram notifier delivery with retries plus supervisor controls

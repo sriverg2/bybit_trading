@@ -103,3 +103,9 @@ telegram:
 
 supervisor:
   reject_signals_when_paused: true
+
+runtime_state:
+  key_prefix: "bybit:runtime"
+  freshness_marker_ttl_seconds: 180
+  symbol_marker_ttl_seconds: 300
+  decision_lock_ttl_seconds: 30

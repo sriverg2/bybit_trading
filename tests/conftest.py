@@ -15,7 +15,7 @@ def test_settings(tmp_path: Path) -> Settings:
     env = EnvironmentSettings(
         environment="test",
         database_url=f"sqlite+pysqlite:///{db_path}",
-        redis_url="redis://localhost:6379/0",
+        redis_url="memory://runtime-state",
         config_path="config/config.example.yaml",
         api_host="127.0.0.1",
         api_port=8000,

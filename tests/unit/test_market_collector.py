@@ -6,11 +6,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.core.config import MarketCollectorConfig
+from app.core.config import MarketCollectorConfig, RuntimeStateConfig
 from app.schemas.health import HealthStatus
 from app.schemas.market import MarketConnectionStatus
 from app.services.bybit_market import BybitPublicMarketDataClient, MarketDataEvent, MarketEventKind
 from app.services.market_collector import MarketCollectorService
+from app.services.runtime_state import InMemoryRuntimeStateBackend, RuntimeStateStore
 
 
 def test_bybit_payloads_normalize_into_internal_market_events() -> None:
@@ -162,6 +163,42 @@ def test_market_collector_marks_snapshots_stale_after_threshold() -> None:
     assert service.health(now=event_time + timedelta(seconds=31)).status == HealthStatus.DEGRADED
 
 
+def test_market_collector_publishes_runtime_freshness_markers() -> None:
+    clock = MutableClock(datetime(2026, 4, 17, 12, 0, tzinfo=timezone.utc))
+    runtime_state = RuntimeStateStore(
+        InMemoryRuntimeStateBackend(clock=clock),
+        RuntimeStateConfig(freshness_marker_ttl_seconds=10, symbol_marker_ttl_seconds=12),
+        clock=clock,
+    )
+    service = MarketCollectorService(
+        symbols=["BTCUSDT"],
+        timeframes=["5m"],
+        config=MarketCollectorConfig(enabled=True, bootstrap_history=False),
+        runtime_state=runtime_state,
+    )
+    event_time = clock()
+
+    service.ingest_event(_build_candle_event("BTCUSDT", "5m", event_time, 64000, event_time))
+
+    latest_marker = runtime_state.get_latest_market_snapshot()
+    symbol_marker = runtime_state.get_symbol_market_snapshot("BTCUSDT")
+    snapshot_ready = runtime_state.get_symbol_marker("BTCUSDT", "snapshot_ready")
+    assert latest_marker is not None
+    assert latest_marker.observed_at == event_time
+    assert symbol_marker is not None
+    assert symbol_marker.observed_at == event_time
+    assert snapshot_ready is not None
+    assert snapshot_ready.value is False
+
+    clock.advance(seconds=11)
+    assert runtime_state.get_latest_market_snapshot() is None
+    assert runtime_state.get_symbol_market_snapshot("BTCUSDT") is None
+    assert runtime_state.get_symbol_marker("BTCUSDT", "snapshot_ready") is not None
+
+    clock.advance(seconds=2)
+    assert runtime_state.get_symbol_marker("BTCUSDT", "snapshot_ready") is None
+
+
 @pytest.mark.asyncio
 async def test_market_collector_reconnects_after_heartbeat_timeout() -> None:
     first_connection = FakeConnection()
@@ -278,3 +315,14 @@ async def _wait_for(predicate, timeout: float = 0.5) -> None:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("condition not met before timeout")
+
+
+class MutableClock:
+    def __init__(self, start: datetime) -> None:
+        self.current = start
+
+    def __call__(self) -> datetime:
+        return self.current
+
+    def advance(self, **kwargs: int) -> None:
+        self.current += timedelta(**kwargs)

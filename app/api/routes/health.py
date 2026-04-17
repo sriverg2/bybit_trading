@@ -32,9 +32,12 @@ def ready(request: Request) -> dict[str, object]:
         db_detail = str(exc)
 
     market_health = request.app.state.services["market_collector"].health()
+    supervisor_health = request.app.state.services["supervisor"].health()
     overall_status = (
         HealthStatus.OK
-        if db_status == HealthStatus.OK and market_health.status == HealthStatus.OK
+        if db_status == HealthStatus.OK
+        and market_health.status == HealthStatus.OK
+        and supervisor_health.status == HealthStatus.OK
         else HealthStatus.DEGRADED
     )
     return {
@@ -42,6 +45,7 @@ def ready(request: Request) -> dict[str, object]:
         "database": db_status.value,
         "database_detail": db_detail,
         "market_collector": market_health.model_dump(mode="json"),
+        "supervisor": supervisor_health.model_dump(mode="json"),
     }
 
 
@@ -50,6 +54,7 @@ def services(request: Request) -> dict[str, object]:
     """Detailed service status listing."""
 
     market_health = request.app.state.services["market_collector"].health()
+    supervisor_health = request.app.state.services["supervisor"].health()
     return {
         "services": {
             "market_collector": market_health.model_dump(mode="json"),
@@ -58,7 +63,7 @@ def services(request: Request) -> dict[str, object]:
             "risk_guard": {"status": HealthStatus.OK.value},
             "paper_executor": {"status": HealthStatus.OK.value},
             "telegram_notifier": {"status": HealthStatus.OK.value},
-            "supervisor": {"status": HealthStatus.OK.value},
+            "supervisor": supervisor_health.model_dump(mode="json"),
             "cost_monitor": {"status": HealthStatus.OK.value},
         }
     }

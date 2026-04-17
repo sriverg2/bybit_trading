@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from app.api.main import create_app
 
 
-def test_health_endpoints_return_expected_shapes(test_settings) -> None:
+def test_health_endpoints_return_expected_shapes(test_settings, db_session) -> None:
     app = create_app(test_settings)
     with TestClient(app) as client:
         live = client.get("/health/live")
