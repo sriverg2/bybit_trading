@@ -51,6 +51,8 @@ cost:
   max_output_tokens_per_request: 500
   daily_warning_ratio: 0.8
   monthly_warning_ratio: 0.8
+  openrouter_credits_polling_enabled: true
+  openrouter_low_credits_threshold_usd: 5.0
   fallback_provider: "openrouter"
   fallback_model: "openai/gpt-4.1-mini"
   model_pricing: {}

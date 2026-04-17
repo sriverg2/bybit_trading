@@ -11,7 +11,7 @@ from app.api.routes.health import router as health_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import build_engine, build_session_factory
-from app.providers import build_llm_provider
+from app.providers import OpenRouterProvider, build_llm_provider
 from app.services.cost_monitor import CostMonitorService
 from app.services.decision_engine import DecisionEngineService
 from app.services.decision_lifecycle import DecisionLifecycleService
@@ -37,8 +37,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     session_factory = build_session_factory(engine)
     market_timeframes = app_settings.runtime.trading.timeframes.ordered_unique()
     runtime_state = build_runtime_state_store(app_settings.env.redis_url, app_settings.runtime.runtime_state)
-    cost_monitor = CostMonitorService(app_settings.runtime.cost)
     llm_provider = build_llm_provider(app_settings)
+    openrouter_credits_client: OpenRouterProvider | None = None
+    if isinstance(llm_provider, OpenRouterProvider):
+        openrouter_credits_client = llm_provider
+    elif app_settings.env.openrouter_api_key:
+        openrouter_credits_client = OpenRouterProvider(
+            api_key=app_settings.env.openrouter_api_key,
+            config=app_settings.runtime.llm.openrouter,
+            pricing_by_model=app_settings.runtime.cost.model_pricing.get("openrouter", {}),
+        )
+    cost_monitor = CostMonitorService(
+        app_settings.runtime.cost,
+        openrouter_credits_client=openrouter_credits_client,
+    )
     telegram_sink = NullMessageSink()
     if app_settings.env.telegram_bot_token and app_settings.env.telegram_chat_id:
         telegram_sink = TelegramMessageSink(
@@ -136,6 +148,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await services["telegram_notifier"].aclose()
             if hasattr(llm_provider, "aclose"):
                 await llm_provider.aclose()
+            if openrouter_credits_client is not None and openrouter_credits_client is not llm_provider:
+                await openrouter_credits_client.aclose()
             for service_name in managed_runtime_services:
                 publish_service_state(service_name, "stopped")
             runtime_state.close()

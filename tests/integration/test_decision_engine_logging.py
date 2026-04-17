@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.db.models.llm import LLMRequestLog
+from app.db.models.llm import LLMRequestLog, LLMUsageAggregate
 from app.providers.errors import LLMProviderError
 from app.providers.mock import MockLLMProvider
 from app.schemas.market import Candle
@@ -52,10 +52,14 @@ async def test_decision_engine_logs_parse_success_and_budget_hook(test_settings,
     await service.request_decision(db_session, _market_summary())
 
     log = db_session.query(LLMRequestLog).one()
+    aggregates = db_session.query(LLMUsageAggregate).all()
     assert log.success is True
+    assert log.prompt_tokens_source == "estimated"
+    assert log.total_cost_source == "unavailable"
     assert log.raw_response["parse_status"] == "parsed"
     assert log.raw_response["budget_evaluation"]["action"] == "ok"
     assert log.raw_response["usage"]["prompt_tokens_source"] == "estimated"
+    assert len(aggregates) == 2
 
 
 @pytest.mark.asyncio
@@ -93,5 +97,6 @@ async def test_decision_engine_logs_provider_failures(test_settings, db_session)
 
     log = db_session.query(LLMRequestLog).one()
     assert log.success is False
+    assert log.total_cost_source == "unavailable"
     assert log.error_message == "rate limit exceeded"
     assert log.raw_response["error"]["error_code"] == "rate_limit_exceeded"

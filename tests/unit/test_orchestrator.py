@@ -5,7 +5,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.config import MarketCollectorConfig, RuntimeStateConfig
+from app.db.models.llm import ProviderCreditSnapshot
 from app.db.session import build_session_factory
+from app.schemas.cost import ProviderCreditBalance
 from app.schemas.market import Candle, MarketTicker
 from app.schemas.runtime import SupervisorState
 from app.services.cost_monitor import CostMonitorService
@@ -49,6 +51,22 @@ class RecordingDecisionLifecycle:
     async def evaluate_symbol(self, *, session, market_summary, risk_context, market_snapshot=None):
         self.calls.append(market_summary.symbol)
         return None
+
+
+class StaticCreditsClient:
+    def __init__(self, *, total_credits_usd: float, total_usage_usd: float) -> None:
+        self._total_credits_usd = total_credits_usd
+        self._total_usage_usd = total_usage_usd
+
+    async def fetch_credits(self) -> ProviderCreditBalance:
+        return ProviderCreditBalance(
+            provider="openrouter",
+            total_credits_usd=self._total_credits_usd,
+            total_usage_usd=self._total_usage_usd,
+            remaining_credits_usd=max(0.0, self._total_credits_usd - self._total_usage_usd),
+            latency_ms=10,
+            raw_payload={"data": {"total_credits": self._total_credits_usd, "total_usage": self._total_usage_usd}},
+        )
 
 
 def test_decision_slot_key_honors_15m_boundaries_and_grace() -> None:
@@ -165,6 +183,66 @@ async def test_orchestrator_runs_decision_cycle_once_per_boundary(test_settings,
 
     assert decision_lifecycle.calls == ["BTCUSDT"]
     assert runtime_state.get_task_marker("schedule:decision_cycle") is not None
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_polls_openrouter_credits_and_alerts_when_low(test_settings, db_session) -> None:
+    clock = MutableClock(datetime(2026, 4, 17, 12, 7, 0, tzinfo=timezone.utc))
+    runtime_state = RuntimeStateStore(
+        InMemoryRuntimeStateBackend(clock=clock),
+        RuntimeStateConfig(),
+        clock=clock,
+    )
+    settings = test_settings.model_copy(deep=True)
+    settings.runtime.llm.primary_provider = "openrouter"
+    settings.runtime.llm.primary_model = "openai/gpt-4.1-mini"
+    settings.runtime.market_collector.enabled = True
+    settings.runtime.market_collector.bootstrap_history = False
+    settings.runtime.market_collector.stale_after_seconds = 120
+    settings.runtime.scheduling.loop_interval_seconds = 0.1
+    settings.runtime.scheduling.market_snapshot_interval_seconds = 5
+    settings.runtime.scheduling.cost_monitor_interval_seconds = 300
+    settings.runtime.scheduling.daily_summary_enabled = False
+    settings.runtime.cost.openrouter_low_credits_threshold_usd = 2.0
+
+    collector = MarketCollectorService(
+        symbols=["BTCUSDT"],
+        timeframes=["1h", "15m", "5m"],
+        config=MarketCollectorConfig(
+            enabled=True,
+            bootstrap_history=False,
+            stale_after_seconds=120,
+        ),
+        runtime_state=runtime_state,
+    )
+    _seed_ready_snapshot(collector, observed_at=clock())
+    sink = RecordingSink()
+    supervisor = SupervisorService(runtime_state=runtime_state, clock=clock)
+    orchestrator = RuntimeOrchestratorService(
+        settings=settings,
+        session_factory=build_session_factory(db_session.get_bind()),
+        runtime_state=runtime_state,
+        market_collector=collector,
+        feature_engine=FeatureEngineService(),
+        decision_lifecycle=RecordingDecisionLifecycle(),
+        cost_monitor=CostMonitorService(
+            settings.runtime.cost,
+            openrouter_credits_client=StaticCreditsClient(total_credits_usd=10.0, total_usage_usd=8.75),
+        ),
+        supervisor=supervisor,
+        notifier=TelegramNotifierService(sink=sink),
+        clock=clock,
+    )
+
+    await orchestrator.run_once(clock())
+
+    runtime = supervisor.get_runtime_state(db_session)
+    snapshot = db_session.query(ProviderCreditSnapshot).one()
+
+    assert snapshot.provider == "openrouter"
+    assert snapshot.remaining_credits_usd == 1.25
+    assert runtime.state == SupervisorState.DEGRADED
+    assert any("openrouter credits below low threshold" in notification.text for notification in sink.notifications)
 
 
 def _seed_ready_snapshot(service: MarketCollectorService, *, observed_at: datetime) -> None:

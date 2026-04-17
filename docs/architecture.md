@@ -22,7 +22,7 @@ Handles Bybit V5 public market ingestion, REST bootstrap for recent candles, web
 Builds deterministic market summaries and indicators.
 
 ### decision_engine
-Builds prompts, calls provider clients, parses responses, logs usage and cost.
+Builds prompts, calls provider clients, parses responses, logs request-level usage and cost metadata, and refreshes app-level cost rollups.
 
 ### risk_guard
 Applies hard validation and position/risk limits.
@@ -34,7 +34,7 @@ Manages virtual entries, exits, PnL, and event history.
 Sends user-visible alerts and summaries.
 
 ### cost_monitor
-Aggregates cost/usage and applies budget policies.
+Aggregates request logs into daily/monthly provider-model-purpose rollups, applies budget policies, stores OpenRouter credits snapshots, and exposes deterministic primary-model continuation/fallback recommendations.
 
 ### supervisor
 Maintains runtime state and emergency controls. Manual pause/emergency-stop controls remain durable in PostgreSQL while live operational state such as degraded reasons, decision pause reasons, collector-running flags, freshness gates, and lightweight locks are coordinated through Redis-backed runtime state helpers rather than ad hoc cache access.

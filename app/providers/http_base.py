@@ -69,12 +69,13 @@ class HTTPProviderBase:
         if self._owns_client:
             await self._http.aclose()
 
-    async def _post_json(
+    async def _request_json(
         self,
         *,
+        method: str,
         path: str,
         headers: Mapping[str, str],
-        payload: dict[str, object],
+        payload: dict[str, object] | None,
         model: str,
     ) -> tuple[dict[str, object], int]:
         started = time.perf_counter()
@@ -82,11 +83,16 @@ class HTTPProviderBase:
 
         for attempt in range(self._config.max_retries + 1):
             try:
-                response = await self._http.post(
-                    path,
-                    headers=dict(headers),
-                    json=payload,
-                    timeout=self._config.timeout_seconds,
+                request_kwargs: dict[str, object] = {
+                    "method": method,
+                    "url": path,
+                    "headers": dict(headers),
+                    "timeout": self._config.timeout_seconds,
+                }
+                if payload is not None:
+                    request_kwargs["json"] = payload
+                response = await self._http.request(
+                    **request_kwargs,
                 )
             except httpx.TimeoutException as exc:
                 last_error = LLMProviderError(
@@ -153,6 +159,37 @@ class HTTPProviderBase:
         if last_error is not None:
             raise last_error
         raise RuntimeError("unreachable")
+
+    async def _post_json(
+        self,
+        *,
+        path: str,
+        headers: Mapping[str, str],
+        payload: dict[str, object],
+        model: str,
+    ) -> tuple[dict[str, object], int]:
+        return await self._request_json(
+            method="POST",
+            path=path,
+            headers=headers,
+            payload=payload,
+            model=model,
+        )
+
+    async def _get_json(
+        self,
+        *,
+        path: str,
+        headers: Mapping[str, str],
+        model: str,
+    ) -> tuple[dict[str, object], int]:
+        return await self._request_json(
+            method="GET",
+            path=path,
+            headers=headers,
+            payload=None,
+            model=model,
+        )
 
     def _build_usage(
         self,
@@ -254,4 +291,3 @@ class HTTPProviderBase:
         if isinstance(payload, dict):
             return payload
         return {"status_code": response.status_code, "error": {"message": str(payload)}}
-

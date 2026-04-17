@@ -1,5 +1,6 @@
 """Schema exports for the Bybit paper trading MVP."""
 
+from app.schemas.cost import ProviderCreditBalance
 from app.schemas.decision import DecisionCandidate, RegimeClassification
 from app.schemas.health import HealthStatus, ServiceHealth
 from app.schemas.llm import AccountingSource, LLMProviderRequest, LLMProviderResponse, LLMUsage, ParseStatus
@@ -34,6 +35,7 @@ from app.schemas.runtime import (
 
 __all__ = [
     "AlertSeverity",
+    "ProviderCreditBalance",
     "Candle",
     "DailySummaryItem",
     "DailySummaryNotification",

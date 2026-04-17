@@ -26,7 +26,12 @@ from app.schemas.notification import (
 from app.schemas.paper import PositionStatus
 from app.schemas.risk import RiskContext
 from app.schemas.runtime import SupervisorRuntimeState, SupervisorState
-from app.services.cost_monitor import BudgetAction, BudgetEvaluation, CostMonitorService
+from app.services.cost_monitor import (
+    BudgetAction,
+    BudgetEvaluation,
+    CostMonitorService,
+    PrimaryModelDecision,
+)
 from app.services.decision_lifecycle import DecisionLifecycleService
 from app.services.feature_engine import FeatureEngineService
 from app.services.market_collector import MarketCollectorService
@@ -283,23 +288,39 @@ class RuntimeOrchestratorService:
         self._market_snapshot_runs += 1
 
     async def _run_cost_monitor_cycle(self, session, now: datetime) -> None:
-        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        self._cost_monitor.sync_aggregate_windows(session, now)
+        credits_snapshot = await self._cost_monitor.poll_openrouter_credits(session)
         evaluations: dict[str, BudgetEvaluation] = {}
-        for provider in self._settings.runtime.cost.provider_budgets:
-            daily_spend = self._provider_spend_since(session, provider, day_start)
-            monthly_spend = self._provider_spend_since(session, provider, month_start)
+        providers = set(self._settings.runtime.cost.provider_budgets)
+        if self._settings.runtime.cost.openrouter_credits_polling_enabled:
+            providers.add("openrouter")
+
+        session.commit()
+
+        for provider in sorted(providers):
+            spend_snapshot = self._cost_monitor.provider_spend_snapshot(
+                session,
+                provider=provider,
+                observed_at=now,
+            )
+            if provider == "openrouter" and credits_snapshot is not None and credits_snapshot.success:
+                spend_snapshot.remaining_credits_usd = credits_snapshot.remaining_credits_usd
             evaluation = self._cost_monitor.evaluate_provider_spend(
                 provider=provider,
-                projected_daily_spend_usd=daily_spend,
-                projected_monthly_spend_usd=monthly_spend,
+                projected_daily_spend_usd=spend_snapshot.daily_spend_usd,
+                projected_monthly_spend_usd=spend_snapshot.monthly_spend_usd,
+                remaining_credits_usd=spend_snapshot.remaining_credits_usd,
             )
             evaluations[provider] = evaluation
             if evaluation.action in {BudgetAction.WARN, BudgetAction.DEGRADE, BudgetAction.SUSPEND}:
+                credits_fragment = ""
+                if spend_snapshot.remaining_credits_usd is not None:
+                    credits_fragment = f" credits_remaining={spend_snapshot.remaining_credits_usd:.4f}"
                 await self._notifier.send_budget_alert(
                     (
                         f"{provider} budget state={evaluation.action.value} "
-                        f"daily={daily_spend:.4f} monthly={monthly_spend:.4f} "
+                        f"daily={spend_snapshot.daily_spend_usd:.4f} monthly={spend_snapshot.monthly_spend_usd:.4f}"
+                        f"{credits_fragment} "
                         f"reasons={', '.join(evaluation.reasons) or 'none'}"
                     ),
                     delivery_key=f"budget-monitor:{provider}:{evaluation.action.value}:{now.date().isoformat()}",
@@ -409,12 +430,12 @@ class RuntimeOrchestratorService:
             degraded_reasons.append("market_snapshots_incomplete")
             operational_pause_reasons.append("market_snapshots_incomplete")
 
-        for provider, evaluation in sorted(self._budget_evaluations.items()):
-            if evaluation.action == BudgetAction.DEGRADE:
-                degraded_reasons.append(f"budget_degraded:{provider}")
-            elif evaluation.action == BudgetAction.SUSPEND:
-                degraded_reasons.append(f"budget_suspended:{provider}")
-                operational_pause_reasons.append(f"budget_suspended:{provider}")
+        primary_decision = self._primary_model_decision()
+        if primary_decision.action == BudgetAction.DEGRADE:
+            degraded_reasons.append(f"budget_degraded:{primary_decision.provider}")
+        elif primary_decision.action == BudgetAction.SUSPEND:
+            degraded_reasons.append(f"budget_suspended:{primary_decision.provider}")
+            operational_pause_reasons.append(f"budget_suspended:{primary_decision.provider}")
 
         return self._supervisor.apply_operational_state(
             session,
@@ -493,17 +514,6 @@ class RuntimeOrchestratorService:
             allowed_symbols=list(self._settings.runtime.trading.symbols),
         )
 
-    def _provider_spend_since(self, session, provider: str, start_time: datetime) -> float:
-        spend = (
-            session.query(func.coalesce(func.sum(LLMRequestLog.total_cost_usd), 0.0))
-            .filter(
-                LLMRequestLog.provider == provider,
-                LLMRequestLog.created_at >= start_time,
-            )
-            .scalar()
-        )
-        return float(spend or 0.0)
-
     def _publish_service_state(self, status: str) -> None:
         try:
             self._runtime_state.set_service_state(
@@ -526,4 +536,11 @@ class RuntimeOrchestratorService:
             state.state.value,
             *state.degraded_reasons,
             *state.decision_pause_reasons,
+        )
+
+    def _primary_model_decision(self) -> PrimaryModelDecision:
+        return self._cost_monitor.build_primary_model_decision(
+            primary_provider=self._settings.runtime.llm.primary_provider,
+            primary_model=self._settings.runtime.llm.primary_model,
+            provider_evaluations=self._budget_evaluations,
         )

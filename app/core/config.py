@@ -154,6 +154,8 @@ class CostConfig(BaseModel):
     max_output_tokens_per_request: int = 500
     daily_warning_ratio: float = 0.8
     monthly_warning_ratio: float = 0.8
+    openrouter_credits_polling_enabled: bool = True
+    openrouter_low_credits_threshold_usd: float = Field(default=5.0, ge=0.0)
     fallback_provider: str = "openrouter"
     fallback_model: str = "openai/gpt-4.1-mini"
     model_pricing: dict[str, dict[str, ModelPricingConfig]] = Field(default_factory=dict)

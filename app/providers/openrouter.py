@@ -9,6 +9,7 @@ import httpx
 from app.core.config import ModelPricingConfig, OpenRouterProviderConfig
 from app.providers.errors import LLMProviderError
 from app.providers.http_base import HTTPProviderBase
+from app.schemas.cost import ProviderCreditBalance
 from app.schemas.llm import LLMProviderRequest, LLMProviderResponse
 
 
@@ -43,13 +44,7 @@ class OpenRouterProvider(HTTPProviderBase):
             "max_tokens": request.max_output_tokens,
             "response_format": self._build_response_format(request),
         }
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-            "X-Title": self._app_name,
-        }
-        if self._site_url:
-            headers["HTTP-Referer"] = self._site_url
+        headers = self._request_headers()
 
         raw_response, latency_ms = await self._post_json(
             path="/chat/completions",
@@ -77,6 +72,58 @@ class OpenRouterProvider(HTTPProviderBase):
             finish_reason=finish_reason,
             raw_response=raw_response,
         )
+
+    async def fetch_credits(self) -> ProviderCreditBalance:
+        """Fetch the latest OpenRouter credits balance."""
+
+        raw_response, latency_ms = await self._get_json(
+            path="/credits",
+            headers=self._request_headers(),
+            model="credits",
+        )
+        data = raw_response.get("data")
+        if not isinstance(data, Mapping):
+            raise LLMProviderError(
+                provider="openrouter",
+                model="credits",
+                message="openrouter credits response did not include data",
+                retryable=False,
+                error_code="missing_credits_data",
+                raw_error={"response": dict(raw_response)},
+                latency_ms=latency_ms,
+            )
+
+        total_credits_usd = self._coerce_float(data.get("total_credits"))
+        total_usage_usd = self._coerce_float(data.get("total_usage"))
+        if total_credits_usd is None or total_usage_usd is None:
+            raise LLMProviderError(
+                provider="openrouter",
+                model="credits",
+                message="openrouter credits response did not include numeric totals",
+                retryable=False,
+                error_code="invalid_credits_shape",
+                raw_error={"response": dict(raw_response)},
+                latency_ms=latency_ms,
+            )
+
+        return ProviderCreditBalance(
+            provider="openrouter",
+            total_credits_usd=total_credits_usd,
+            total_usage_usd=total_usage_usd,
+            remaining_credits_usd=max(0.0, total_credits_usd - total_usage_usd),
+            latency_ms=latency_ms,
+            raw_payload=raw_response,
+        )
+
+    def _request_headers(self) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "X-Title": self._app_name,
+        }
+        if self._site_url:
+            headers["HTTP-Referer"] = self._site_url
+        return headers
 
     @staticmethod
     def _build_response_format(request: LLMProviderRequest) -> dict[str, object]:
@@ -152,4 +199,3 @@ class OpenRouterProvider(HTTPProviderBase):
             raw_error={"response": dict(raw_response)},
             latency_ms=latency_ms,
         )
-

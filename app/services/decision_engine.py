@@ -9,7 +9,6 @@ from typing import TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import CostConfig, LLMConfig, Settings
@@ -25,7 +24,7 @@ from app.db.models.llm import LLMRequestLog
 from app.providers.errors import LLMProviderError
 from app.providers.base import LLMProvider
 from app.schemas.decision import DecisionCandidate, RegimeClassification
-from app.schemas.llm import LLMProviderRequest, LLMProviderResponse, ParseStatus
+from app.schemas.llm import AccountingSource, LLMProviderRequest, LLMProviderResponse, ParseStatus
 from app.schemas.market import MarketSummary
 from app.services.cost_monitor import BudgetEvaluation, CostMonitorService
 
@@ -229,8 +228,11 @@ class DecisionEngineService:
             model_name=response.model,
             request_purpose=request.purpose,
             prompt_tokens=response.usage.prompt_tokens,
+            prompt_tokens_source=response.usage.prompt_tokens_source.value,
             completion_tokens=response.usage.completion_tokens,
+            completion_tokens_source=response.usage.completion_tokens_source.value,
             total_cost_usd=response.usage.total_cost_usd,
+            total_cost_source=response.usage.total_cost_source.value,
             latency_ms=response.usage.latency_ms,
             max_input_tokens=request.max_input_tokens,
             max_output_tokens=request.max_output_tokens,
@@ -246,6 +248,9 @@ class DecisionEngineService:
             },
         )
         session.add(request_log)
+        session.flush()
+        if self._cost_monitor is not None:
+            self._cost_monitor.sync_request_accounting(session, request_log)
         session.commit()
         return request_log
 
@@ -263,8 +268,11 @@ class DecisionEngineService:
             model_name=error.model or request.model,
             request_purpose=request.purpose,
             prompt_tokens=0,
+            prompt_tokens_source=AccountingSource.UNAVAILABLE.value,
             completion_tokens=0,
+            completion_tokens_source=AccountingSource.UNAVAILABLE.value,
             total_cost_usd=0.0,
+            total_cost_source=AccountingSource.UNAVAILABLE.value,
             latency_ms=error.latency_ms,
             max_input_tokens=request.max_input_tokens,
             max_output_tokens=request.max_output_tokens,
@@ -283,6 +291,9 @@ class DecisionEngineService:
             },
         )
         session.add(request_log)
+        session.flush()
+        if self._cost_monitor is not None:
+            self._cost_monitor.sync_request_accounting(session, request_log)
         session.commit()
 
     def _mark_parse_outcome(
@@ -310,45 +321,23 @@ class DecisionEngineService:
             return None
 
         now = datetime.now(timezone.utc)
-        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        projected_daily_spend_usd = self._provider_spend_since(
-            session=session,
+        provider_snapshot = self._cost_monitor.provider_spend_snapshot(
+            session,
             provider=request_log.provider,
-            start_time=day_start,
-        )
-        projected_monthly_spend_usd = self._provider_spend_since(
-            session=session,
-            provider=request_log.provider,
-            start_time=month_start,
+            observed_at=now,
         )
         evaluation = self._cost_monitor.evaluate_request(
             provider=request_log.provider,
             request_cost_usd=request_log.total_cost_usd,
-            projected_daily_spend_usd=projected_daily_spend_usd,
-            projected_monthly_spend_usd=projected_monthly_spend_usd,
+            projected_daily_spend_usd=provider_snapshot.daily_spend_usd,
+            projected_monthly_spend_usd=provider_snapshot.monthly_spend_usd,
+            remaining_credits_usd=provider_snapshot.remaining_credits_usd,
         )
         raw_response = dict(request_log.raw_response)
         raw_response["budget_evaluation"] = evaluation.model_dump(mode="json")
         request_log.raw_response = raw_response
         session.commit()
         return evaluation
-
-    @staticmethod
-    def _provider_spend_since(
-        *,
-        session: Session,
-        provider: str,
-        start_time: datetime,
-    ) -> float:
-        total = (
-            session.query(func.coalesce(func.sum(LLMRequestLog.total_cost_usd), 0.0))
-            .filter(LLMRequestLog.provider == provider)
-            .filter(LLMRequestLog.success.is_(True))
-            .filter(LLMRequestLog.created_at >= start_time)
-            .scalar()
-        )
-        return float(total or 0.0)
 
 
 class ProviderCallResult(BaseModel):

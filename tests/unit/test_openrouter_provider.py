@@ -74,6 +74,38 @@ async def test_openrouter_provider_normalizes_response_and_uses_reported_cost() 
 
 
 @pytest.mark.asyncio
+async def test_openrouter_provider_fetches_credit_balance() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/credits"
+        assert request.headers["authorization"] == "Bearer test-key"
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "total_credits": 25.0,
+                    "total_usage": 7.5,
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler),
+        base_url="https://openrouter.ai/api/v1",
+    ) as client:
+        provider = OpenRouterProvider(
+            api_key="test-key",
+            config=OpenRouterProviderConfig(api_base_url="https://openrouter.ai/api/v1", max_retries=0),
+            http_client=client,
+        )
+        balance = await provider.fetch_credits()
+
+    assert balance.provider == "openrouter"
+    assert balance.total_credits_usd == 25.0
+    assert balance.total_usage_usd == 7.5
+    assert balance.remaining_credits_usd == 17.5
+
+
+@pytest.mark.asyncio
 async def test_openrouter_provider_raises_structured_timeout_errors() -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("timed out")

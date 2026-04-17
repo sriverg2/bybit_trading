@@ -6,6 +6,7 @@ import pytest
 
 from app.core.config import EnvironmentSettings, RuntimeConfig, Settings
 from app.db.base import Base
+from app.db import models as _models  # noqa: F401
 from app.db.session import build_engine, build_session_factory
 
 
