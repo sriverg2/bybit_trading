@@ -202,6 +202,18 @@ class NotificationConfig(BaseModel):
 
     send_budget_alerts: bool = True
     send_trade_updates: bool = True
+    send_daily_summaries: bool = True
+    send_system_alerts: bool = True
+
+
+class TelegramTransportConfig(BaseModel):
+    """Telegram Bot API transport configuration."""
+
+    api_base_url: str = "https://api.telegram.org"
+    timeout_seconds: float = Field(default=10.0, gt=0.0)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    retry_backoff_seconds: float = Field(default=0.5, gt=0.0)
+    max_message_length: int = Field(default=4000, ge=256, le=4096)
 
 
 class SupervisorConfig(BaseModel):
@@ -220,6 +232,7 @@ class RuntimeConfig(BaseModel):
     cost: CostConfig = Field(default_factory=CostConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
+    telegram: TelegramTransportConfig = Field(default_factory=TelegramTransportConfig)
     supervisor: SupervisorConfig = Field(default_factory=SupervisorConfig)
 
     @classmethod

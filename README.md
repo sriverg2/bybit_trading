@@ -87,7 +87,7 @@ The repository now includes:
 - Bybit V5 public market collector with normalized ticker/candle snapshots
 - LLM provider abstraction with concrete OpenAI/OpenRouter clients plus a mock provider
 - deterministic risk guard and paper executor
-- supervisor and notifier service skeletons
+- Telegram notifier delivery with retries plus supervisor controls
 - unit and integration tests for core flows
 
 ## Testing

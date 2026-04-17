@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.db.models.decision import DecisionRecord
 from app.db.models.paper import PaperPosition
+from app.schemas.notification import NotificationEventType, RenderedNotification
 from app.providers.mock import MockLLMProvider
 from app.schemas.market import Candle
 from app.schemas.risk import RiskContext
@@ -17,11 +18,16 @@ from app.services.telegram_notifier import TelegramNotifierService
 
 
 class RecordingSink:
-    def __init__(self) -> None:
-        self.messages: list[str] = []
+    transport_name = "recording"
 
-    async def send(self, message: str) -> None:
-        self.messages.append(message)
+    def __init__(self) -> None:
+        self.notifications: list[RenderedNotification] = []
+
+    async def send(self, notification: RenderedNotification) -> None:
+        self.notifications.append(notification)
+
+    async def aclose(self) -> None:
+        return None
 
 
 async def test_decision_lifecycle_opens_position_when_risk_accepts(test_settings, db_session) -> None:
@@ -56,7 +62,7 @@ async def test_decision_lifecycle_opens_position_when_risk_accepts(test_settings
         risk_guard=RiskGuardService(test_settings.runtime.risk, test_settings.runtime.trading.symbols),
         paper_executor=PaperExecutorService(test_settings.runtime.risk),
         supervisor=SupervisorService(),
-        notifier=TelegramNotifierService(sink=sink, enabled=True),
+        notifier=TelegramNotifierService(sink=sink),
     )
 
     result = await lifecycle.evaluate_symbol(
@@ -69,4 +75,58 @@ async def test_decision_lifecycle_opens_position_when_risk_accepts(test_settings
     assert result.position_id is not None
     assert db_session.query(DecisionRecord).count() == 1
     assert db_session.query(PaperPosition).count() == 1
-    assert sink.messages
+    assert [notification.event_type for notification in sink.notifications] == [
+        NotificationEventType.ACCEPTED_SIGNAL,
+        NotificationEventType.POSITION_OPENED,
+    ]
+    assert "ACCEPTED SIGNAL" in sink.notifications[0].text
+    assert "POSITION OPENED" in sink.notifications[1].text
+
+
+async def test_decision_lifecycle_notifies_on_rejected_signal(test_settings, db_session) -> None:
+    now = datetime.now(timezone.utc)
+    candles = [
+        Candle(timestamp=now - timedelta(minutes=15), open=100, high=101, low=99, close=100, volume=10),
+        Candle(timestamp=now, open=100, high=103, low=99.5, close=102, volume=12),
+    ]
+    market_summary = FeatureEngineService().build_market_summary(
+        "BTCUSDT",
+        {"15m": candles, "1h": candles, "5m": candles},
+    )
+    provider = MockLLMProvider(
+        {
+            "trade_decision": {
+                "symbol": "BTCUSDT",
+                "regime": "trend_up",
+                "strategy": "trend_breakout",
+                "action": "enter_long",
+                "confidence": 0.8,
+                "entry_zone": [101.5, 102.0],
+                "stop_loss": 100.0,
+                "take_profit": 106.0,
+                "requested_leverage": 2,
+                "reason_summary": "Breakout continuation.",
+            }
+        }
+    )
+    sink = RecordingSink()
+    lifecycle = DecisionLifecycleService(
+        decision_engine=DecisionEngineService(test_settings, provider),
+        risk_guard=RiskGuardService(test_settings.runtime.risk, test_settings.runtime.trading.symbols),
+        paper_executor=PaperExecutorService(test_settings.runtime.risk),
+        supervisor=SupervisorService(),
+        notifier=TelegramNotifierService(sink=sink),
+    )
+
+    result = await lifecycle.evaluate_symbol(
+        session=db_session,
+        market_summary=market_summary,
+        risk_context=RiskContext(equity=10_000, allowed_symbols=["BTCUSDT"], open_positions=3),
+    )
+
+    assert result.risk_accepted is False
+    assert result.position_id is None
+    assert db_session.query(DecisionRecord).count() == 1
+    assert db_session.query(PaperPosition).count() == 0
+    assert [notification.event_type for notification in sink.notifications] == [NotificationEventType.REJECTED_SIGNAL]
+    assert "REJECTED SIGNAL" in sink.notifications[0].text

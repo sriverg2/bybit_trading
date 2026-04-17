@@ -68,9 +68,19 @@ class DecisionLifecycleService:
             action=decision_record.action,
         ).inc()
 
-        if not evaluation.accepted or not evaluation.actionable:
+        if not evaluation.accepted:
+            await self._notifier.send_rejected_signal(decision_record, evaluation.reasons)
+            return DecisionLifecycleResult(
+                decision_id=decision_record.decision_id,
+                risk_accepted=evaluation.accepted,
+                reasons=evaluation.reasons,
+            )
+
+        if not evaluation.actionable:
             await self._notifier.send_trade_update(
-                f"{decision_record.symbol} decision {decision_record.decision_id} {decision_record.risk_status}: {', '.join(evaluation.reasons) or 'no_trade'}"
+                f"{decision_record.symbol} decision {decision_record.decision_id} accepted with no executable trade",
+                delivery_key=f"trade-update:{decision_record.decision_id}",
+                decision_id=decision_record.decision_id,
             )
             return DecisionLifecycleResult(
                 decision_id=decision_record.decision_id,
@@ -84,13 +94,11 @@ class DecisionLifecycleService:
             equity=risk_context.equity,
             approved_leverage=evaluation.approved_leverage or 1,
         )
+        await self._notifier.send_accepted_signal(decision_record)
         position = self._paper_executor.open_position(session, open_request)
-        await self._notifier.send_trade_update(
-            f"{position.symbol} opened {position.side} position {position.position_id} from decision {decision_record.decision_id}"
-        )
+        await self._notifier.send_position_opened(position)
         return DecisionLifecycleResult(
             decision_id=decision_record.decision_id,
             risk_accepted=True,
             position_id=position.position_id,
         )
-

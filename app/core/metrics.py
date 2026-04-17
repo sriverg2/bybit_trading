@@ -36,10 +36,24 @@ LLM_COST_USD_TOTAL = Counter(
     "Tracked LLM cost in USD.",
     labelnames=("provider", "model"),
 )
+NOTIFICATION_DELIVERIES_TOTAL = Counter(
+    "notification_deliveries_total",
+    "Final notification delivery outcomes.",
+    labelnames=("transport", "event_type", "outcome"),
+)
+NOTIFICATION_DELIVERY_RETRIES_TOTAL = Counter(
+    "notification_delivery_retries_total",
+    "Retry attempts for notification delivery.",
+    labelnames=("transport", "event_type"),
+)
+NOTIFICATION_DELIVERY_LATENCY_SECONDS = Histogram(
+    "notification_delivery_latency_seconds",
+    "Time spent delivering notifications.",
+    labelnames=("transport", "event_type"),
+)
 
 
 def render_metrics() -> tuple[bytes, str]:
     """Return metrics payload and content type."""
 
     return generate_latest(), CONTENT_TYPE_LATEST
-

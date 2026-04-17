@@ -17,9 +17,23 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for field_name in ("correlation_id", "decision_id", "provider", "model"):
+        for field_name in (
+            "correlation_id",
+            "decision_id",
+            "position_id",
+            "provider",
+            "model",
+            "transport",
+            "event_type",
+            "delivery_key",
+            "attempt",
+            "status_code",
+            "error_code",
+            "retryable",
+            "latency_ms",
+        ):
             value = getattr(record, field_name, None)
-            if value:
+            if value is not None:
                 payload[field_name] = value
         return json.dumps(payload, separators=(",", ":"))
 
@@ -34,4 +48,3 @@ def configure_logging(level: int = logging.INFO) -> None:
     handler.setFormatter(JsonFormatter())
     root_logger.addHandler(handler)
     root_logger.setLevel(level)
-

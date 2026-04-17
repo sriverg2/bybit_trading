@@ -91,6 +91,15 @@ llm:
 notifications:
   send_budget_alerts: true
   send_trade_updates: true
+  send_daily_summaries: true
+  send_system_alerts: true
+
+telegram:
+  api_base_url: "https://api.telegram.org"
+  timeout_seconds: 10.0
+  max_retries: 2
+  retry_backoff_seconds: 0.5
+  max_message_length: 4000
 
 supervisor:
   reject_signals_when_paused: true

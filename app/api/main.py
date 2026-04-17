@@ -19,7 +19,8 @@ from app.services.market_collector import MarketCollectorService
 from app.services.paper_executor import PaperExecutorService
 from app.services.risk_guard import RiskGuardService
 from app.services.supervisor import SupervisorService
-from app.services.telegram_notifier import TelegramNotifierService
+from app.services.telegram_notifier import NullMessageSink, TelegramNotifierService
+from app.services.telegram_transport import TelegramMessageSink
 
 LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +35,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     market_timeframes = app_settings.runtime.trading.timeframes.ordered_unique()
     cost_monitor = CostMonitorService(app_settings.runtime.cost)
     llm_provider = build_llm_provider(app_settings)
+    telegram_sink = NullMessageSink()
+    if app_settings.env.telegram_bot_token and app_settings.env.telegram_chat_id:
+        telegram_sink = TelegramMessageSink(
+            bot_token=app_settings.env.telegram_bot_token,
+            chat_id=app_settings.env.telegram_chat_id,
+            config=app_settings.runtime.telegram,
+        )
+    else:
+        LOGGER.info("Telegram transport not configured; notifications will be skipped", extra={"transport": "telegram"})
     services = {
         "market_collector": MarketCollectorService(
             symbols=app_settings.runtime.trading.symbols,
@@ -46,7 +56,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "risk_guard": RiskGuardService(app_settings.runtime.risk, app_settings.runtime.trading.symbols),
         "paper_executor": PaperExecutorService(app_settings.runtime.risk),
         "decision_engine": DecisionEngineService(app_settings, llm_provider, cost_monitor=cost_monitor),
-        "telegram_notifier": TelegramNotifierService(enabled=app_settings.runtime.notifications.send_trade_updates),
+        "telegram_notifier": TelegramNotifierService(
+            sink=telegram_sink,
+            trade_updates_enabled=app_settings.runtime.notifications.send_trade_updates,
+            budget_alerts_enabled=app_settings.runtime.notifications.send_budget_alerts,
+            daily_summaries_enabled=app_settings.runtime.notifications.send_daily_summaries,
+            system_alerts_enabled=app_settings.runtime.notifications.send_system_alerts,
+        ),
     }
 
     @asynccontextmanager
@@ -56,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await services["market_collector"].stop()
+            await services["telegram_notifier"].aclose()
             if hasattr(llm_provider, "aclose"):
                 await llm_provider.aclose()
             LOGGER.info("Market collector stopped")
