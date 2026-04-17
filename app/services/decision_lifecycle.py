@@ -1,0 +1,96 @@
+"""Decision lifecycle orchestration across model, risk, and execution layers."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.metrics import SIGNALS_TOTAL
+from app.db.models.decision import DecisionRecord
+from app.db.models.paper import PaperPosition
+from app.schemas.market import MarketSummary
+from app.schemas.risk import RiskContext
+from app.services.decision_engine import DecisionEngineService
+from app.services.paper_executor import PaperExecutorService
+from app.services.risk_guard import RiskGuardService
+from app.services.supervisor import SupervisorService
+from app.services.telegram_notifier import TelegramNotifierService
+
+
+class DecisionLifecycleResult(BaseModel):
+    """High-level outcome for one decision cycle."""
+
+    decision_id: str
+    risk_accepted: bool
+    reasons: list[str] = Field(default_factory=list)
+    position_id: str | None = None
+
+
+class DecisionLifecycleService:
+    """Coordinate a single trade-decision pass."""
+
+    def __init__(
+        self,
+        *,
+        decision_engine: DecisionEngineService,
+        risk_guard: RiskGuardService,
+        paper_executor: PaperExecutorService,
+        supervisor: SupervisorService,
+        notifier: TelegramNotifierService,
+    ) -> None:
+        self._decision_engine = decision_engine
+        self._risk_guard = risk_guard
+        self._paper_executor = paper_executor
+        self._supervisor = supervisor
+        self._notifier = notifier
+
+    async def evaluate_symbol(
+        self,
+        *,
+        session: Session,
+        market_summary: MarketSummary,
+        risk_context: RiskContext,
+    ) -> DecisionLifecycleResult:
+        """Generate, validate, and optionally execute one decision."""
+
+        if not self._supervisor.can_accept_new_signals(session):
+            return DecisionLifecycleResult(decision_id="supervisor_blocked", risk_accepted=False, reasons=["decisioning paused"])
+
+        decision_record, candidate = await self._decision_engine.request_decision(session, market_summary)
+        evaluation = self._risk_guard.evaluate(candidate, risk_context)
+        decision_record.approved_leverage = evaluation.approved_leverage
+        decision_record.risk_status = "accepted" if evaluation.accepted else "rejected"
+        decision_record.rejection_reasons = evaluation.reasons
+        session.commit()
+        SIGNALS_TOTAL.labels(
+            outcome=decision_record.risk_status,
+            symbol=decision_record.symbol,
+            action=decision_record.action,
+        ).inc()
+
+        if not evaluation.accepted or not evaluation.actionable:
+            await self._notifier.send_trade_update(
+                f"{decision_record.symbol} decision {decision_record.decision_id} {decision_record.risk_status}: {', '.join(evaluation.reasons) or 'no_trade'}"
+            )
+            return DecisionLifecycleResult(
+                decision_id=decision_record.decision_id,
+                risk_accepted=evaluation.accepted,
+                reasons=evaluation.reasons,
+            )
+
+        open_request = self._paper_executor.build_open_request(
+            decision_id=decision_record.decision_id,
+            candidate=candidate,
+            equity=risk_context.equity,
+            approved_leverage=evaluation.approved_leverage or 1,
+        )
+        position = self._paper_executor.open_position(session, open_request)
+        await self._notifier.send_trade_update(
+            f"{position.symbol} opened {position.side} position {position.position_id} from decision {decision_record.decision_id}"
+        )
+        return DecisionLifecycleResult(
+            decision_id=decision_record.decision_id,
+            risk_accepted=True,
+            position_id=position.position_id,
+        )
+

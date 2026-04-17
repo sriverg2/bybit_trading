@@ -1,0 +1,170 @@
+"""Configuration loading from environment variables and YAML."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.constants import ALLOWED_STRATEGIES, DEFAULT_SYMBOLS
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _resolve_repo_path(path_value: str) -> Path:
+    candidate = Path(path_value)
+    if candidate.is_absolute():
+        return candidate
+    return _repo_root() / candidate
+
+
+class EnvironmentSettings(BaseSettings):
+    """Environment-backed settings for secrets and deploy-time values."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    environment: str = "development"
+    database_url: str = "sqlite+pysqlite:///./bybit_trading.db"
+    redis_url: str = "redis://localhost:6379/0"
+    config_path: str = "config/config.yaml"
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+    openai_api_key: str | None = None
+    openrouter_api_key: str | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+
+
+class AppRuntimeConfig(BaseModel):
+    """Static application settings."""
+
+    name: str = "Bybit LLM Paper Trader"
+    timezone: str = "UTC"
+
+
+class TradingTimeframes(BaseModel):
+    """Configured trading timeframes."""
+
+    regime: str = "1h"
+    decision: str = "15m"
+    entry: str = "5m"
+
+
+class TradingConfig(BaseModel):
+    """Trading universe and strategy configuration."""
+
+    symbols: list[str] = Field(default_factory=lambda: list(DEFAULT_SYMBOLS))
+    allowed_strategies: list[str] = Field(default_factory=lambda: list(ALLOWED_STRATEGIES))
+    timeframes: TradingTimeframes = Field(default_factory=TradingTimeframes)
+
+
+class RiskConfig(BaseModel):
+    """Deterministic risk limits."""
+
+    max_open_positions: int = 3
+    max_positions_per_symbol: int = 1
+    max_leverage: int = 3
+    max_risk_per_trade_pct: float = 0.25
+    max_daily_loss_pct: float = 1.5
+    min_risk_reward: float = 1.8
+    min_confidence: float = 0.55
+    min_stop_distance_pct: float = 0.001
+    max_stop_distance_pct: float = 0.03
+    cooldown_after_loss_minutes: int = 60
+
+
+class ProviderBudgetConfig(BaseModel):
+    """Provider-specific budget controls."""
+
+    daily_budget_usd: float = 10.0
+    monthly_budget_usd: float = 200.0
+
+
+class CostConfig(BaseModel):
+    """LLM cost and token controls."""
+
+    max_cost_per_decision_usd: float = 0.50
+    max_input_tokens_per_request: int = 3500
+    max_output_tokens_per_request: int = 500
+    daily_warning_ratio: float = 0.8
+    monthly_warning_ratio: float = 0.8
+    fallback_provider: str = "openrouter"
+    fallback_model: str = "openai/gpt-4.1-mini"
+    provider_budgets: dict[str, ProviderBudgetConfig] = Field(
+        default_factory=lambda: {
+            "openai": ProviderBudgetConfig(daily_budget_usd=15.0, monthly_budget_usd=250.0),
+            "openrouter": ProviderBudgetConfig(daily_budget_usd=10.0, monthly_budget_usd=150.0),
+        }
+    )
+
+
+class LLMConfig(BaseModel):
+    """Prompt paths and provider selection."""
+
+    primary_provider: str = "openai"
+    primary_model: str = "gpt-4.1-mini"
+    regime_system_prompt_path: str = "llm/regime_system_prompt.txt"
+    regime_user_prompt_path: str = "llm/regime_user_prompt_template.txt"
+    decision_system_prompt_path: str = "llm/decision_system_prompt.txt"
+    decision_user_prompt_path: str = "llm/decision_user_prompt_template.txt"
+
+
+class NotificationConfig(BaseModel):
+    """Notification switches."""
+
+    send_budget_alerts: bool = True
+    send_trade_updates: bool = True
+
+
+class SupervisorConfig(BaseModel):
+    """Runtime supervisor behavior."""
+
+    reject_signals_when_paused: bool = True
+
+
+class RuntimeConfig(BaseModel):
+    """YAML-backed runtime configuration."""
+
+    app: AppRuntimeConfig = Field(default_factory=AppRuntimeConfig)
+    trading: TradingConfig = Field(default_factory=TradingConfig)
+    risk: RiskConfig = Field(default_factory=RiskConfig)
+    cost: CostConfig = Field(default_factory=CostConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    notifications: NotificationConfig = Field(default_factory=NotificationConfig)
+    supervisor: SupervisorConfig = Field(default_factory=SupervisorConfig)
+
+    @classmethod
+    def from_yaml(cls, config_path: str) -> "RuntimeConfig":
+        resolved_path = _resolve_repo_path(config_path)
+        if not resolved_path.exists():
+            return cls()
+        raw_data = yaml.safe_load(resolved_path.read_text(encoding="utf-8")) or {}
+        return cls.model_validate(raw_data)
+
+
+class Settings(BaseModel):
+    """Combined environment and runtime settings."""
+
+    env: EnvironmentSettings
+    runtime: RuntimeConfig
+
+    def prompt_path(self, path_value: str) -> Path:
+        """Return an absolute path for a prompt file."""
+
+        return _resolve_repo_path(path_value)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings."""
+
+    env = EnvironmentSettings()
+    runtime = RuntimeConfig.from_yaml(env.config_path)
+    return Settings(env=env, runtime=runtime)
+

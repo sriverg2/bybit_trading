@@ -1,0 +1,51 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+
+from app.api.routes.health import router as health_router
+from app.core.config import Settings, get_settings
+from app.core.logging import configure_logging
+from app.db.session import build_engine, build_session_factory
+from app.providers.mock import MockLLMProvider
+from app.services.cost_monitor import CostMonitorService
+from app.services.decision_engine import DecisionEngineService
+from app.services.feature_engine import FeatureEngineService
+from app.services.market_collector import MarketCollectorService
+from app.services.paper_executor import PaperExecutorService
+from app.services.risk_guard import RiskGuardService
+from app.services.supervisor import SupervisorService
+from app.services.telegram_notifier import TelegramNotifierService
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure the FastAPI application."""
+
+    configure_logging()
+    app_settings = settings or get_settings()
+    engine = build_engine(app_settings.env.database_url)
+    session_factory = build_session_factory(engine)
+
+    app = FastAPI(title=app_settings.runtime.app.name)
+    app.state.settings = app_settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+    app.state.services = {
+        "market_collector": MarketCollectorService(),
+        "feature_engine": FeatureEngineService(),
+        "cost_monitor": CostMonitorService(app_settings.runtime.cost),
+        "supervisor": SupervisorService(),
+        "risk_guard": RiskGuardService(app_settings.runtime.risk, app_settings.runtime.trading.symbols),
+        "paper_executor": PaperExecutorService(app_settings.runtime.risk),
+        "decision_engine": DecisionEngineService(app_settings, MockLLMProvider()),
+        "telegram_notifier": TelegramNotifierService(enabled=app_settings.runtime.notifications.send_trade_updates),
+    }
+    app.include_router(health_router)
+
+    @app.get("/", tags=["system"])
+    def root() -> dict[str, str]:
+        return {"name": app_settings.runtime.app.name, "environment": app_settings.env.environment}
+
+    return app
+

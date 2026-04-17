@@ -1,0 +1,8 @@
+Classify the market regime from the structured summary below.
+
+Symbol: {{ symbol }}
+
+Market summary:
+{{ market_summary_json }}
+
+Return strict JSON only.

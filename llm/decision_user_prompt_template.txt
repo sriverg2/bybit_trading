@@ -1,0 +1,15 @@
+Analyze the following market summary and return strict JSON only.
+
+Symbol: {{ symbol }}
+
+Allowed strategies:
+{{ allowed_strategies }}
+
+Market summary:
+{{ market_summary_json }}
+
+Constraints:
+- This is paper trading only.
+- Be conservative.
+- Prefer no_trade when uncertain.
+- Do not output anything except valid JSON.
