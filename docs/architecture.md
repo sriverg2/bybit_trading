@@ -12,6 +12,7 @@ The system is divided into deterministic trading components and constrained LLM 
 6. telegram_notifier sends lifecycle updates
 7. cost_monitor tracks token usage and spend
 8. supervisor manages health and emergency control
+9. orchestrator owns recurring cadence coordination for snapshots, decisions, summaries, and cost checks
 
 ## Service responsibilities
 ### market_collector
@@ -36,7 +37,10 @@ Sends user-visible alerts and summaries.
 Aggregates cost/usage and applies budget policies.
 
 ### supervisor
-Maintains runtime state and emergency controls. Active pause/resume flags, emergency-stop state, service coordination state, freshness markers, and lightweight locks are coordinated through Redis-backed runtime state helpers rather than ad hoc cache access.
+Maintains runtime state and emergency controls. Manual pause/emergency-stop controls remain durable in PostgreSQL while live operational state such as degraded reasons, decision pause reasons, collector-running flags, freshness gates, and lightweight locks are coordinated through Redis-backed runtime state helpers rather than ad hoc cache access.
+
+### orchestrator
+Centralizes recurring runtime cadence. It evaluates market freshness on a fixed interval, aligns decision cycles to configured timeframe boundaries, emits optional daily summaries, runs periodic cost checks, and updates supervisor operational state so stale data pauses new decisions without stopping safe market collection.
 
 ## Data principles
 - All trade decisions are persisted.

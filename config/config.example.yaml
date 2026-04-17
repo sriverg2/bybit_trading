@@ -104,8 +104,19 @@ telegram:
 supervisor:
   reject_signals_when_paused: true
 
+scheduling:
+  enabled: true
+  loop_interval_seconds: 5.0
+  market_snapshot_interval_seconds: 30
+  decision_boundary_grace_seconds: 90
+  cost_monitor_interval_seconds: 300
+  daily_summary_enabled: true
+  daily_summary_time_utc: "00:05"
+  paper_starting_equity_usd: 10000.0
+
 runtime_state:
   key_prefix: "bybit:runtime"
   freshness_marker_ttl_seconds: 180
   symbol_marker_ttl_seconds: 300
   decision_lock_ttl_seconds: 30
+  task_marker_ttl_seconds: 172800

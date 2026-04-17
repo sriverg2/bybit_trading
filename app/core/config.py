@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from datetime import time
 from typing import Any
 
 import yaml
@@ -222,6 +223,36 @@ class SupervisorConfig(BaseModel):
     reject_signals_when_paused: bool = True
 
 
+class SchedulingConfig(BaseModel):
+    """Centralized cadence configuration for recurring runtime flows."""
+
+    enabled: bool = True
+    loop_interval_seconds: float = Field(default=5.0, gt=0.0)
+    market_snapshot_interval_seconds: int = Field(default=30, gt=0)
+    decision_boundary_grace_seconds: int = Field(default=90, ge=0)
+    cost_monitor_interval_seconds: int = Field(default=300, gt=0)
+    daily_summary_enabled: bool = True
+    daily_summary_time_utc: str = "00:05"
+    paper_starting_equity_usd: float = Field(default=10_000.0, gt=0.0)
+
+    @property
+    def daily_summary_time(self) -> time:
+        """Return the configured daily-summary wall clock in UTC."""
+
+        hour, minute = self.daily_summary_time_utc.split(":")
+        return time(hour=int(hour), minute=int(minute))
+
+    @model_validator(mode="after")
+    def validate_daily_summary_time(self) -> "SchedulingConfig":
+        """Ensure the daily summary time uses HH:MM 24-hour formatting."""
+
+        try:
+            self.daily_summary_time
+        except ValueError as exc:  # pragma: no cover - exercised by pydantic validation
+            raise ValueError("daily_summary_time_utc must use HH:MM 24-hour format") from exc
+        return self
+
+
 class RuntimeStateConfig(BaseModel):
     """Redis-backed runtime state configuration."""
 
@@ -229,6 +260,7 @@ class RuntimeStateConfig(BaseModel):
     freshness_marker_ttl_seconds: int = Field(default=180, gt=0)
     symbol_marker_ttl_seconds: int = Field(default=300, gt=0)
     decision_lock_ttl_seconds: int = Field(default=30, gt=0)
+    task_marker_ttl_seconds: int = Field(default=172800, gt=0)
 
 
 class RuntimeConfig(BaseModel):
@@ -243,6 +275,7 @@ class RuntimeConfig(BaseModel):
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
     telegram: TelegramTransportConfig = Field(default_factory=TelegramTransportConfig)
     supervisor: SupervisorConfig = Field(default_factory=SupervisorConfig)
+    scheduling: SchedulingConfig = Field(default_factory=SchedulingConfig)
     runtime_state: RuntimeStateConfig = Field(default_factory=RuntimeStateConfig)
 
     @model_validator(mode="after")

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from app.core.config import RuntimeStateConfig
 from app.core.constants import RUNTIME_CONTROL_KEY
 from app.db.models.runtime import RuntimeControl
+from app.schemas.runtime import SupervisorState
 from app.services.runtime_state import InMemoryRuntimeStateBackend, RuntimeStateStore
 from app.services.supervisor import SupervisorService
 
@@ -36,8 +37,10 @@ def test_supervisor_pause_and_resume_round_trip(db_session) -> None:
     assert supervisor.can_accept_new_signals(db_session) is False
     paused_runtime_state = runtime_state.get_supervisor_state()
     assert paused_runtime_state is not None
+    assert paused_runtime_state.state == SupervisorState.PAUSED
     assert paused_runtime_state.decisioning_paused is True
     assert paused_runtime_state.emergency_stop is False
+    assert paused_runtime_state.collector_running is True
 
     clock.advance(seconds=1)
     resumed = supervisor.resume(db_session)
@@ -47,6 +50,7 @@ def test_supervisor_pause_and_resume_round_trip(db_session) -> None:
     assert supervisor.can_accept_new_signals(db_session) is True
     resumed_runtime_state = runtime_state.get_supervisor_state()
     assert resumed_runtime_state is not None
+    assert resumed_runtime_state.state == SupervisorState.RUNNING
     assert resumed_runtime_state.decisioning_paused is False
     assert resumed_runtime_state.emergency_stop is False
 
@@ -73,6 +77,7 @@ def test_supervisor_emergency_stop_reads_and_writes_runtime_state(db_session) ->
     assert synced_state.emergency_stop is True
     seeded_runtime_state = runtime_state.get_supervisor_state()
     assert seeded_runtime_state is not None
+    assert seeded_runtime_state.state == SupervisorState.EMERGENCY_STOP
     assert seeded_runtime_state.decisioning_paused is True
     assert seeded_runtime_state.emergency_stop is True
 
@@ -84,12 +89,53 @@ def test_supervisor_emergency_stop_reads_and_writes_runtime_state(db_session) ->
     assert supervisor.can_accept_new_signals(db_session) is False
     runtime_after_stop = runtime_state.get_supervisor_state()
     assert runtime_after_stop is not None
+    assert runtime_after_stop.state == SupervisorState.EMERGENCY_STOP
     assert runtime_after_stop.pause_reason == "emergency_stop"
     assert runtime_after_stop.emergency_stop_reason == "manual_emergency_stop"
+    assert runtime_after_stop.collector_running is True
 
     resumed_state = supervisor.resume(db_session)
     assert resumed_state.decisioning_paused is True
     assert resumed_state.emergency_stop is True
+
+
+def test_supervisor_degraded_state_pauses_decisions_without_persisting_manual_pause(db_session) -> None:
+    clock = MutableClock(datetime(2026, 4, 17, 12, 0, tzinfo=timezone.utc))
+    runtime_state = RuntimeStateStore(
+        InMemoryRuntimeStateBackend(clock=clock),
+        RuntimeStateConfig(),
+        clock=clock,
+    )
+    supervisor = SupervisorService(runtime_state=runtime_state, clock=clock)
+
+    manual_state = supervisor.get_state(db_session)
+    degraded_runtime_state = supervisor.apply_operational_state(
+        db_session,
+        degraded_reasons=["market_data_stale", "market_snapshots_incomplete"],
+        operational_pause_reasons=["market_data_stale"],
+        market_data_stale=True,
+        collector_running=True,
+    )
+
+    assert degraded_runtime_state.state == SupervisorState.DEGRADED
+    assert degraded_runtime_state.decisioning_paused is True
+    assert degraded_runtime_state.market_data_stale is True
+    assert degraded_runtime_state.collector_running is True
+    assert manual_state.decisioning_paused is False
+    assert supervisor.can_accept_new_signals(db_session) is False
+
+    clock.advance(seconds=1)
+    recovered_runtime_state = supervisor.apply_operational_state(
+        db_session,
+        degraded_reasons=[],
+        operational_pause_reasons=[],
+        market_data_stale=False,
+        collector_running=True,
+    )
+
+    assert recovered_runtime_state.state == SupervisorState.RUNNING
+    assert recovered_runtime_state.decisioning_paused is False
+    assert recovered_runtime_state.market_data_stale is False
 
 
 def test_runtime_state_locks_are_exclusive_until_release_or_expiry() -> None:

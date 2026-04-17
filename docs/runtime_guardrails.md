@@ -24,6 +24,7 @@ The system must be able to:
 - downgrade to cheaper model or suspend decisioning if cost limits are reached
 - coordinate active pause/emergency flags, freshness markers, and short-lived runtime locks through Redis-backed ephemeral state
 - preserve durable decision, trade, and cost history in PostgreSQL rather than Redis
+- surface explicit supervisor states: RUNNING, PAUSED, DEGRADED, EMERGENCY_STOP
 
 ## Failure handling
 If any of these happen, prefer safe degradation:
@@ -34,3 +35,9 @@ If any of these happen, prefer safe degradation:
 - Redis/runtime-state unavailable for coordination
 - DB unavailable
 - excessive signal churn
+
+## Supervisor state rules
+- `RUNNING`: no manual pause, no emergency stop, and no active operational degradation reasons.
+- `PAUSED`: operator paused new decisions; market collection may continue.
+- `DEGRADED`: safe-mode condition active such as stale market data, incomplete snapshots at a decision boundary, unhealthy collector behavior, or budget-driven decision suspension. New decisions may be paused while observability stays online.
+- `EMERGENCY_STOP`: operator-triggered hard stop for new decisions. No automatic recovery should clear this state.

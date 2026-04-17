@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.metrics import SIGNALS_TOTAL
 from app.db.models.decision import DecisionRecord
 from app.db.models.paper import PaperPosition
-from app.schemas.market import MarketSummary
+from app.schemas.market import MarketSummary, SymbolMarketSnapshot
 from app.schemas.risk import RiskContext
 from app.services.decision_engine import DecisionEngineService
 from app.services.paper_executor import PaperExecutorService
@@ -50,11 +50,17 @@ class DecisionLifecycleService:
         session: Session,
         market_summary: MarketSummary,
         risk_context: RiskContext,
+        market_snapshot: SymbolMarketSnapshot | None = None,
     ) -> DecisionLifecycleResult:
         """Generate, validate, and optionally execute one decision."""
 
-        if not self._supervisor.can_accept_new_signals(session):
-            return DecisionLifecycleResult(decision_id="supervisor_blocked", risk_accepted=False, reasons=["decisioning paused"])
+        admission = self._supervisor.check_signal_admission(session, market_snapshot=market_snapshot)
+        if not admission.allowed:
+            return DecisionLifecycleResult(
+                decision_id="supervisor_blocked",
+                risk_accepted=False,
+                reasons=admission.reasons or ["decisioning paused"],
+            )
 
         decision_lock = self._supervisor.try_acquire_symbol_decision_lock(market_summary.symbol)
         if decision_lock is None:

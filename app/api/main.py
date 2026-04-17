@@ -14,8 +14,10 @@ from app.db.session import build_engine, build_session_factory
 from app.providers import build_llm_provider
 from app.services.cost_monitor import CostMonitorService
 from app.services.decision_engine import DecisionEngineService
+from app.services.decision_lifecycle import DecisionLifecycleService
 from app.services.feature_engine import FeatureEngineService
 from app.services.market_collector import MarketCollectorService
+from app.services.orchestrator import RuntimeOrchestratorService
 from app.services.paper_executor import PaperExecutorService
 from app.services.risk_guard import RiskGuardService
 from app.services.runtime_state import RuntimeStateError, build_runtime_state_store
@@ -47,36 +49,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     else:
         LOGGER.info("Telegram transport not configured; notifications will be skipped", extra={"transport": "telegram"})
     supervisor = SupervisorService(runtime_state=runtime_state, config=app_settings.runtime.supervisor)
+    market_collector = MarketCollectorService(
+        symbols=app_settings.runtime.trading.symbols,
+        timeframes=market_timeframes,
+        config=app_settings.runtime.market_collector,
+        runtime_state=runtime_state,
+    )
+    feature_engine = FeatureEngineService()
+    risk_guard = RiskGuardService(app_settings.runtime.risk, app_settings.runtime.trading.symbols)
+    paper_executor = PaperExecutorService(app_settings.runtime.risk)
+    decision_engine = DecisionEngineService(app_settings, llm_provider, cost_monitor=cost_monitor)
+    telegram_notifier = TelegramNotifierService(
+        sink=telegram_sink,
+        trade_updates_enabled=app_settings.runtime.notifications.send_trade_updates,
+        budget_alerts_enabled=app_settings.runtime.notifications.send_budget_alerts,
+        daily_summaries_enabled=app_settings.runtime.notifications.send_daily_summaries,
+        system_alerts_enabled=app_settings.runtime.notifications.send_system_alerts,
+    )
+    decision_lifecycle = DecisionLifecycleService(
+        decision_engine=decision_engine,
+        risk_guard=risk_guard,
+        paper_executor=paper_executor,
+        supervisor=supervisor,
+        notifier=telegram_notifier,
+    )
+    orchestrator = RuntimeOrchestratorService(
+        settings=app_settings,
+        session_factory=session_factory,
+        runtime_state=runtime_state,
+        market_collector=market_collector,
+        feature_engine=feature_engine,
+        decision_lifecycle=decision_lifecycle,
+        cost_monitor=cost_monitor,
+        supervisor=supervisor,
+        notifier=telegram_notifier,
+    )
     services = {
-        "market_collector": MarketCollectorService(
-            symbols=app_settings.runtime.trading.symbols,
-            timeframes=market_timeframes,
-            config=app_settings.runtime.market_collector,
-            runtime_state=runtime_state,
-        ),
-        "feature_engine": FeatureEngineService(),
+        "market_collector": market_collector,
+        "feature_engine": feature_engine,
         "cost_monitor": cost_monitor,
         "supervisor": supervisor,
-        "risk_guard": RiskGuardService(app_settings.runtime.risk, app_settings.runtime.trading.symbols),
-        "paper_executor": PaperExecutorService(app_settings.runtime.risk),
-        "decision_engine": DecisionEngineService(app_settings, llm_provider, cost_monitor=cost_monitor),
-        "telegram_notifier": TelegramNotifierService(
-            sink=telegram_sink,
-            trade_updates_enabled=app_settings.runtime.notifications.send_trade_updates,
-            budget_alerts_enabled=app_settings.runtime.notifications.send_budget_alerts,
-            daily_summaries_enabled=app_settings.runtime.notifications.send_daily_summaries,
-            system_alerts_enabled=app_settings.runtime.notifications.send_system_alerts,
-        ),
+        "risk_guard": risk_guard,
+        "paper_executor": paper_executor,
+        "decision_engine": decision_engine,
+        "decision_lifecycle": decision_lifecycle,
+        "telegram_notifier": telegram_notifier,
+        "orchestrator": orchestrator,
         "runtime_state": runtime_state,
     }
     managed_runtime_services = (
         "feature_engine",
         "decision_engine",
+        "decision_lifecycle",
         "risk_guard",
         "paper_executor",
         "telegram_notifier",
         "supervisor",
         "cost_monitor",
+        "orchestrator",
     )
 
     def publish_service_state(service_name: str, status: str) -> None:
@@ -95,11 +125,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for service_name in managed_runtime_services:
             publish_service_state(service_name, "running")
         await services["market_collector"].start()
+        await services["orchestrator"].start()
         try:
             yield
         finally:
             for service_name in managed_runtime_services:
                 publish_service_state(service_name, "stopping")
+            await services["orchestrator"].stop()
             await services["market_collector"].stop()
             await services["telegram_notifier"].aclose()
             if hasattr(llm_provider, "aclose"):

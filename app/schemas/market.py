@@ -101,10 +101,27 @@ class MarketCollectorStatus(BaseModel):
     last_snapshot_age_seconds: int | None = Field(default=None, ge=0)
     reconnect_count: int = Field(default=0, ge=0)
     stale: bool = False
+    fresh_symbols: int = Field(default=0, ge=0)
+    stale_symbols: int = Field(default=0, ge=0)
     ready_symbols: int = Field(default=0, ge=0)
     total_symbols: int = Field(default=0, ge=0)
     tracked_timeframes: list[MarketTimeframe] = Field(default_factory=list)
     enabled: bool = True
+
+
+class MarketFreshnessStatus(BaseModel):
+    """Current freshness view across the configured symbol universe."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    checked_at: datetime
+    last_snapshot_at: datetime | None = None
+    global_stale: bool = False
+    fresh_symbols: int = Field(default=0, ge=0)
+    stale_symbols: int = Field(default=0, ge=0)
+    ready_symbols: int = Field(default=0, ge=0)
+    total_symbols: int = Field(default=0, ge=0)
+    stale_symbol_names: list[str] = Field(default_factory=list)
 
 
 class TimeframeSummary(BaseModel):

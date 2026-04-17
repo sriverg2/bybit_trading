@@ -63,6 +63,7 @@ Excluded:
 - telegram_notifier
 - supervisor
 - cost_monitor
+- orchestrator
 
 ## Principles
 1. LLM is advisory, not sovereign.
@@ -86,9 +87,10 @@ The repository now includes:
 - YAML + environment configuration loading
 - Bybit V5 public market collector with normalized ticker/candle snapshots
 - Redis-backed runtime state for supervisor controls, freshness markers, and short-lived symbol coordination
+- centralized runtime orchestrator for snapshot cadence, 15m decision boundaries, daily summaries, and cost checks
 - LLM provider abstraction with concrete OpenAI/OpenRouter clients plus a mock provider
 - deterministic risk guard and paper executor
-- Telegram notifier delivery with retries plus supervisor controls
+- Telegram notifier delivery with retries plus richer supervisor controls and alert transitions
 - unit and integration tests for core flows
 
 ## Testing

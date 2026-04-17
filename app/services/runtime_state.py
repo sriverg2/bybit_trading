@@ -12,6 +12,8 @@ from redis import Redis
 
 from app.core.config import RuntimeStateConfig
 from app.schemas.runtime import (
+    TaskRuntimeMarker,
+    RuntimeScalar,
     FreshnessMarker,
     RuntimeLock,
     ServiceRuntimeState,
@@ -204,6 +206,12 @@ class RuntimeStateStore:
 
         return self._config.decision_lock_ttl_seconds
 
+    @property
+    def task_marker_ttl_seconds(self) -> int:
+        """Return the default TTL for task/cadence markers."""
+
+        return self._config.task_marker_ttl_seconds
+
     def ping(self) -> bool:
         """Check whether the runtime-state backend is reachable."""
 
@@ -225,31 +233,14 @@ class RuntimeStateStore:
             return None
         return SupervisorRuntimeState.model_validate_json(payload)
 
-    def set_supervisor_state(
-        self,
-        *,
-        decisioning_paused: bool,
-        emergency_stop: bool,
-        notifications_paused: bool = False,
-        pause_reason: str | None = None,
-        emergency_stop_reason: str | None = None,
-        updated_at: datetime | None = None,
-    ) -> SupervisorRuntimeState:
+    def set_supervisor_state(self, runtime_state: SupervisorRuntimeState) -> SupervisorRuntimeState:
         """Persist the current supervisor runtime state."""
 
-        state = SupervisorRuntimeState(
-            decisioning_paused=decisioning_paused,
-            emergency_stop=emergency_stop,
-            notifications_paused=notifications_paused,
-            pause_reason=pause_reason,
-            emergency_stop_reason=emergency_stop_reason,
-            updated_at=updated_at or self._clock(),
-        )
         self._run(
             "set supervisor state",
-            lambda: self._backend.set(self._key("control", "supervisor"), state.model_dump_json()),
+            lambda: self._backend.set(self._key("control", "supervisor"), runtime_state.model_dump_json()),
         )
-        return state
+        return runtime_state
 
     def get_service_state(self, service_name: str) -> ServiceRuntimeState | None:
         """Return the last known lightweight state for a service."""
@@ -361,7 +352,7 @@ class RuntimeStateStore:
         symbol: str,
         marker_name: str,
         *,
-        value: str | int | float | bool,
+        value: RuntimeScalar,
         ttl_seconds: int | None = None,
         observed_at: datetime | None = None,
     ) -> SymbolRuntimeMarker:
@@ -380,6 +371,43 @@ class RuntimeStateStore:
                 self._key("symbol", symbol.upper(), "marker", marker_name),
                 marker.model_dump_json(),
                 ttl_seconds=ttl_seconds or self.symbol_marker_ttl_seconds,
+            ),
+        )
+        return marker
+
+    def get_task_marker(self, task_name: str) -> TaskRuntimeMarker | None:
+        """Return a transient task marker used by the orchestrator."""
+
+        payload = self._run(
+            "get task marker",
+            lambda: self._backend.get(self._key("task", task_name)),
+        )
+        if payload is None:
+            return None
+        return TaskRuntimeMarker.model_validate_json(payload)
+
+    def set_task_marker(
+        self,
+        task_name: str,
+        *,
+        value: RuntimeScalar,
+        ttl_seconds: int | None = None,
+        observed_at: datetime | None = None,
+    ) -> TaskRuntimeMarker:
+        """Persist a transient task marker used by the orchestrator."""
+
+        marker = TaskRuntimeMarker(
+            task_name=task_name,
+            value=value,
+            observed_at=observed_at or self._clock(),
+            expires_at=self._expires_at(ttl_seconds or self.task_marker_ttl_seconds),
+        )
+        self._run(
+            "set task marker",
+            lambda: self._backend.set(
+                self._key("task", task_name),
+                marker.model_dump_json(),
+                ttl_seconds=ttl_seconds or self.task_marker_ttl_seconds,
             ),
         )
         return marker

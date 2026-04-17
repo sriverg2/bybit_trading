@@ -15,6 +15,7 @@ from app.schemas.market import (
     Candle,
     MarketCollectorStatus,
     MarketConnectionStatus,
+    MarketFreshnessStatus,
     MarketTimeframe,
     MarketTicker,
     SymbolMarketSnapshot,
@@ -277,16 +278,16 @@ class MarketCollectorService:
 
         return self._store.get_candles(symbol, timeframe, limit)
 
-    def get_snapshot(self, symbol: str) -> SymbolMarketSnapshot | None:
+    def get_snapshot(self, symbol: str, now: datetime | None = None) -> SymbolMarketSnapshot | None:
         """Return the normalized snapshot for a configured symbol."""
 
-        return self._store.get_snapshot(symbol)
+        return self._store.get_snapshot(symbol, now)
 
-    def get_all_snapshots(self) -> dict[str, SymbolMarketSnapshot]:
+    def get_all_snapshots(self, now: datetime | None = None) -> dict[str, SymbolMarketSnapshot]:
         """Return normalized snapshots for the full configured symbol universe."""
 
         snapshots: dict[str, SymbolMarketSnapshot] = {}
-        moment = utc_now()
+        moment = now or utc_now()
         for symbol in self._symbols:
             snapshot = self._store.get_snapshot(symbol, moment)
             if snapshot is not None:
@@ -318,6 +319,15 @@ class MarketCollectorService:
             elif last_snapshot_age is not None and last_snapshot_age > self._config.stale_after_seconds:
                 stale = True
 
+        fresh_symbols = 0
+        stale_symbols = 0
+        for symbol in self._symbols:
+            snapshot = self._store.get_snapshot(symbol, moment)
+            if snapshot is None or snapshot.is_stale:
+                stale_symbols += 1
+            else:
+                fresh_symbols += 1
+
         return MarketCollectorStatus(
             connection_status=connection_status,
             last_successful_message_at=last_message_at,
@@ -326,10 +336,39 @@ class MarketCollectorService:
             last_snapshot_age_seconds=last_snapshot_age,
             reconnect_count=reconnect_count,
             stale=stale,
+            fresh_symbols=fresh_symbols,
+            stale_symbols=stale_symbols,
             ready_symbols=self._store.ready_symbols(moment),
             total_symbols=len(self._symbols),
             tracked_timeframes=list(self._timeframes),
             enabled=self._config.enabled,
+        )
+
+    def freshness(self, now: datetime | None = None) -> MarketFreshnessStatus:
+        """Return a freshness view across the configured symbol universe."""
+
+        moment = now or utc_now()
+        stale_symbol_names: list[str] = []
+        fresh_symbols = 0
+        ready_symbols = 0
+        for symbol in self._symbols:
+            snapshot = self._store.get_snapshot(symbol, moment)
+            if snapshot is not None and snapshot.is_ready:
+                ready_symbols += 1
+            if snapshot is None or snapshot.is_stale:
+                stale_symbol_names.append(symbol)
+            else:
+                fresh_symbols += 1
+
+        return MarketFreshnessStatus(
+            checked_at=moment,
+            last_snapshot_at=self._store.last_snapshot_at(),
+            global_stale=self.status(moment).stale or bool(stale_symbol_names),
+            fresh_symbols=fresh_symbols,
+            stale_symbols=len(stale_symbol_names),
+            ready_symbols=ready_symbols,
+            total_symbols=len(self._symbols),
+            stale_symbol_names=stale_symbol_names,
         )
 
     def health(self, now: datetime | None = None) -> ServiceHealth:
@@ -361,6 +400,8 @@ class MarketCollectorService:
                     status.last_snapshot_age_seconds if status.last_snapshot_age_seconds is not None else -1
                 ),
                 "reconnect_count": status.reconnect_count,
+                "fresh_symbols": status.fresh_symbols,
+                "stale_symbols": status.stale_symbols,
                 "ready_symbols": status.ready_symbols,
                 "total_symbols": status.total_symbols,
                 "tracked_timeframes": ",".join(status.tracked_timeframes),

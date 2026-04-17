@@ -159,6 +159,8 @@ def test_market_collector_marks_snapshots_stale_after_threshold() -> None:
 
     status = service.status(now=event_time + timedelta(seconds=31))
     assert status.stale is True
+    assert status.stale_symbols == 1
+    assert status.fresh_symbols == 0
     assert status.last_snapshot_age_seconds == 31
     assert service.health(now=event_time + timedelta(seconds=31)).status == HealthStatus.DEGRADED
 

@@ -92,6 +92,22 @@ class CostMonitorService:
             fallback_model=self._config.fallback_model if action in {BudgetAction.DEGRADE, BudgetAction.SUSPEND} else None,
         )
 
+    def evaluate_provider_spend(
+        self,
+        *,
+        provider: str,
+        projected_daily_spend_usd: float,
+        projected_monthly_spend_usd: float,
+    ) -> BudgetEvaluation:
+        """Evaluate aggregate provider spend outside of a single request."""
+
+        return self.evaluate_request(
+            provider=provider,
+            request_cost_usd=0.0,
+            projected_daily_spend_usd=projected_daily_spend_usd,
+            projected_monthly_spend_usd=projected_monthly_spend_usd,
+        )
+
     def summarize_logs(self, logs: Iterable[object]) -> DailyCostSummary:
         """Aggregate request totals by provider/model."""
 
@@ -104,4 +120,3 @@ class CostMonitorService:
             summary.completion_tokens += int(log.completion_tokens)
             summary.total_cost_usd += float(log.total_cost_usd)
         return DailyCostSummary(providers=dict(totals))
-
