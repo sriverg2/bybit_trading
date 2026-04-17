@@ -138,6 +138,13 @@ class ProviderBudgetConfig(BaseModel):
     monthly_budget_usd: float = 200.0
 
 
+class ModelPricingConfig(BaseModel):
+    """Optional per-model pricing used when providers do not return cost."""
+
+    prompt_cost_per_million_usd: float = Field(ge=0.0)
+    completion_cost_per_million_usd: float = Field(ge=0.0)
+
+
 class CostConfig(BaseModel):
     """LLM cost and token controls."""
 
@@ -148,12 +155,29 @@ class CostConfig(BaseModel):
     monthly_warning_ratio: float = 0.8
     fallback_provider: str = "openrouter"
     fallback_model: str = "openai/gpt-4.1-mini"
+    model_pricing: dict[str, dict[str, ModelPricingConfig]] = Field(default_factory=dict)
     provider_budgets: dict[str, ProviderBudgetConfig] = Field(
         default_factory=lambda: {
             "openai": ProviderBudgetConfig(daily_budget_usd=15.0, monthly_budget_usd=250.0),
             "openrouter": ProviderBudgetConfig(daily_budget_usd=10.0, monthly_budget_usd=150.0),
         }
     )
+
+
+class HTTPProviderConfig(BaseModel):
+    """Shared transport settings for HTTP-backed LLM providers."""
+
+    api_base_url: str
+    timeout_seconds: float = Field(default=30.0, gt=0.0)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    retry_backoff_seconds: float = Field(default=0.5, gt=0.0)
+
+
+class OpenRouterProviderConfig(HTTPProviderConfig):
+    """OpenRouter-specific transport settings."""
+
+    app_name: str = "Bybit LLM Paper Trader"
+    site_url: str | None = None
 
 
 class LLMConfig(BaseModel):
@@ -165,6 +189,12 @@ class LLMConfig(BaseModel):
     regime_user_prompt_path: str = "llm/regime_user_prompt_template.txt"
     decision_system_prompt_path: str = "llm/decision_system_prompt.txt"
     decision_user_prompt_path: str = "llm/decision_user_prompt_template.txt"
+    openai: HTTPProviderConfig = Field(
+        default_factory=lambda: HTTPProviderConfig(api_base_url="https://api.openai.com/v1")
+    )
+    openrouter: OpenRouterProviderConfig = Field(
+        default_factory=lambda: OpenRouterProviderConfig(api_base_url="https://openrouter.ai/api/v1")
+    )
 
 
 class NotificationConfig(BaseModel):

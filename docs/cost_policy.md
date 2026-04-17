@@ -13,6 +13,12 @@ Track and control LLM token usage and spend for OpenAI and OpenRouter.
 - latency
 - timestamp
 
+## Accounting notes
+- OpenRouter cost and token usage should be captured from provider responses when available.
+- OpenAI token usage should be captured from provider responses when available.
+- OpenAI cost should be estimated from configured model pricing when explicit provider cost is unavailable.
+- If token or cost data cannot be obtained exactly, store partial accounting and mark the source explicitly as provider, estimated, or unavailable.
+
 ## Budget limits
 Configurable:
 - OPENAI_DAILY_BUDGET_USD

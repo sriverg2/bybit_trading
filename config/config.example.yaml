@@ -53,6 +53,13 @@ cost:
   monthly_warning_ratio: 0.8
   fallback_provider: "openrouter"
   fallback_model: "openai/gpt-4.1-mini"
+  model_pricing: {}
+  # Example optional pricing override for providers that do not return cost directly:
+  # model_pricing:
+  #   openai:
+  #     gpt-4.1-mini:
+  #       prompt_cost_per_million_usd: 0.40
+  #       completion_cost_per_million_usd: 1.60
   provider_budgets:
     openai:
       daily_budget_usd: 15.0
@@ -68,6 +75,18 @@ llm:
   regime_user_prompt_path: "llm/regime_user_prompt_template.txt"
   decision_system_prompt_path: "llm/decision_system_prompt.txt"
   decision_user_prompt_path: "llm/decision_user_prompt_template.txt"
+  openai:
+    api_base_url: "https://api.openai.com/v1"
+    timeout_seconds: 30.0
+    max_retries: 2
+    retry_backoff_seconds: 0.5
+  openrouter:
+    api_base_url: "https://openrouter.ai/api/v1"
+    timeout_seconds: 30.0
+    max_retries: 2
+    retry_backoff_seconds: 0.5
+    app_name: "Bybit LLM Paper Trader"
+    site_url: null
 
 notifications:
   send_budget_alerts: true

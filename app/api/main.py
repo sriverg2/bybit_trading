@@ -11,7 +11,7 @@ from app.api.routes.health import router as health_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import build_engine, build_session_factory
-from app.providers.mock import MockLLMProvider
+from app.providers import build_llm_provider
 from app.services.cost_monitor import CostMonitorService
 from app.services.decision_engine import DecisionEngineService
 from app.services.feature_engine import FeatureEngineService
@@ -32,6 +32,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = build_engine(app_settings.env.database_url)
     session_factory = build_session_factory(engine)
     market_timeframes = app_settings.runtime.trading.timeframes.ordered_unique()
+    cost_monitor = CostMonitorService(app_settings.runtime.cost)
+    llm_provider = build_llm_provider(app_settings)
     services = {
         "market_collector": MarketCollectorService(
             symbols=app_settings.runtime.trading.symbols,
@@ -39,11 +41,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config=app_settings.runtime.market_collector,
         ),
         "feature_engine": FeatureEngineService(),
-        "cost_monitor": CostMonitorService(app_settings.runtime.cost),
+        "cost_monitor": cost_monitor,
         "supervisor": SupervisorService(),
         "risk_guard": RiskGuardService(app_settings.runtime.risk, app_settings.runtime.trading.symbols),
         "paper_executor": PaperExecutorService(app_settings.runtime.risk),
-        "decision_engine": DecisionEngineService(app_settings, MockLLMProvider()),
+        "decision_engine": DecisionEngineService(app_settings, llm_provider, cost_monitor=cost_monitor),
         "telegram_notifier": TelegramNotifierService(enabled=app_settings.runtime.notifications.send_trade_updates),
     }
 
@@ -54,6 +56,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await services["market_collector"].stop()
+            if hasattr(llm_provider, "aclose"):
+                await llm_provider.aclose()
             LOGGER.info("Market collector stopped")
             engine.dispose()
 

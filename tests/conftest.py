@@ -19,6 +19,8 @@ def test_settings(tmp_path: Path) -> Settings:
         config_path="config/config.example.yaml",
         api_host="127.0.0.1",
         api_port=8000,
+        openai_api_key="test-openai-key",
+        openrouter_api_key="test-openrouter-key",
     )
     runtime = RuntimeConfig()
     runtime.market_collector.enabled = False

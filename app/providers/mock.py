@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 
-from app.schemas.llm import LLMProviderRequest, LLMProviderResponse, LLMUsage
+from app.schemas.llm import AccountingSource, LLMProviderRequest, LLMProviderResponse, LLMUsage
 
 
 class MockLLMProvider:
     """Static provider that returns predefined payloads by request purpose."""
 
-    def __init__(self, responses: dict[str, dict[str, object]] | None = None) -> None:
+    def __init__(self, responses: dict[str, object] | None = None) -> None:
         self._responses = responses or {}
 
     async def generate_json(self, request: LLMProviderRequest) -> LLMProviderResponse:
@@ -29,11 +29,16 @@ class MockLLMProvider:
                 "reason_summary": "No configured response was provided.",
             },
         )
-        content = json.dumps(payload)
+        if isinstance(payload, Exception):
+            raise payload
+        content = payload if isinstance(payload, str) else json.dumps(payload)
         usage = LLMUsage(
             prompt_tokens=min(len(request.system_prompt) + len(request.user_prompt), request.max_input_tokens),
+            prompt_tokens_source=AccountingSource.ESTIMATED,
             completion_tokens=min(len(content), request.max_output_tokens),
+            completion_tokens_source=AccountingSource.ESTIMATED,
             total_cost_usd=0.0,
+            total_cost_source=AccountingSource.UNAVAILABLE,
             latency_ms=5,
         )
         return LLMProviderResponse(
@@ -41,5 +46,5 @@ class MockLLMProvider:
             model=request.model,
             content=content,
             usage=usage,
+            raw_response={"content": content, "mock": True},
         )
-

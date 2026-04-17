@@ -2,7 +2,7 @@
 
 from app.schemas.decision import DecisionCandidate, RegimeClassification
 from app.schemas.health import HealthStatus, ServiceHealth
-from app.schemas.llm import LLMProviderRequest, LLMProviderResponse, LLMUsage
+from app.schemas.llm import AccountingSource, LLMProviderRequest, LLMProviderResponse, LLMUsage, ParseStatus
 from app.schemas.market import (
     Candle,
     MarketCollectorStatus,
@@ -20,6 +20,7 @@ __all__ = [
     "Candle",
     "DecisionCandidate",
     "HealthStatus",
+    "AccountingSource",
     "LLMProviderRequest",
     "LLMProviderResponse",
     "LLMUsage",
@@ -31,6 +32,7 @@ __all__ = [
     "PositionOpenRequest",
     "PositionSide",
     "PositionSnapshot",
+    "ParseStatus",
     "RegimeClassification",
     "RiskContext",
     "RiskEvaluation",
