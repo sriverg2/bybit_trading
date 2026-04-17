@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.constants import ALLOWED_STRATEGIES, DEFAULT_SYMBOLS
@@ -55,6 +55,11 @@ class TradingTimeframes(BaseModel):
     decision: str = "15m"
     entry: str = "5m"
 
+    def ordered_unique(self) -> list[str]:
+        """Return the configured timeframes without duplicates, preserving order."""
+
+        return list(dict.fromkeys((self.regime, self.decision, self.entry)))
+
 
 class TradingConfig(BaseModel):
     """Trading universe and strategy configuration."""
@@ -62,6 +67,53 @@ class TradingConfig(BaseModel):
     symbols: list[str] = Field(default_factory=lambda: list(DEFAULT_SYMBOLS))
     allowed_strategies: list[str] = Field(default_factory=lambda: list(ALLOWED_STRATEGIES))
     timeframes: TradingTimeframes = Field(default_factory=TradingTimeframes)
+
+
+class MarketCollectorConfig(BaseModel):
+    """Configuration for Bybit public market data ingestion."""
+
+    enabled: bool = True
+    testnet: bool = False
+    websocket_url: str | None = None
+    rest_url: str | None = None
+    bootstrap_history: bool = True
+    candle_history_limit: int = 200
+    stale_after_seconds: int = 90
+    ping_interval_seconds: int = 20
+    ping_timeout_seconds: int = 10
+    reconnect_base_seconds: float = 1.0
+    reconnect_max_seconds: float = 30.0
+    connect_timeout_seconds: float = 10.0
+    read_timeout_seconds: float = 5.0
+    request_timeout_seconds: float = 10.0
+
+    @model_validator(mode="after")
+    def validate_intervals(self) -> "MarketCollectorConfig":
+        """Validate reconnect and heartbeat thresholds."""
+
+        if self.ping_timeout_seconds >= self.stale_after_seconds:
+            raise ValueError("ping_timeout_seconds must be lower than stale_after_seconds")
+        if self.reconnect_base_seconds > self.reconnect_max_seconds:
+            raise ValueError("reconnect_base_seconds must be <= reconnect_max_seconds")
+        return self
+
+    def resolved_websocket_url(self) -> str:
+        """Return the effective Bybit public websocket URL."""
+
+        if self.websocket_url:
+            return self.websocket_url
+        if self.testnet:
+            return "wss://stream-testnet.bybit.com/v5/public/linear"
+        return "wss://stream.bybit.com/v5/public/linear"
+
+    def resolved_rest_url(self) -> str:
+        """Return the effective Bybit REST market data URL."""
+
+        if self.rest_url:
+            return self.rest_url.rstrip("/")
+        if self.testnet:
+            return "https://api-testnet.bybit.com"
+        return "https://api.bybit.com"
 
 
 class RiskConfig(BaseModel):
@@ -133,6 +185,7 @@ class RuntimeConfig(BaseModel):
 
     app: AppRuntimeConfig = Field(default_factory=AppRuntimeConfig)
     trading: TradingConfig = Field(default_factory=TradingConfig)
+    market_collector: MarketCollectorConfig = Field(default_factory=MarketCollectorConfig)
     risk: RiskConfig = Field(default_factory=RiskConfig)
     cost: CostConfig = Field(default_factory=CostConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
@@ -167,4 +220,3 @@ def get_settings() -> Settings:
     env = EnvironmentSettings()
     runtime = RuntimeConfig.from_yaml(env.config_path)
     return Settings(env=env, runtime=runtime)
-

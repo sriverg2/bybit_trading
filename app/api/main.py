@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.api.routes.health import router as health_router
@@ -18,6 +21,8 @@ from app.services.risk_guard import RiskGuardService
 from app.services.supervisor import SupervisorService
 from app.services.telegram_notifier import TelegramNotifierService
 
+LOGGER = logging.getLogger(__name__)
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
@@ -26,13 +31,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
     engine = build_engine(app_settings.env.database_url)
     session_factory = build_session_factory(engine)
-
-    app = FastAPI(title=app_settings.runtime.app.name)
-    app.state.settings = app_settings
-    app.state.engine = engine
-    app.state.session_factory = session_factory
-    app.state.services = {
-        "market_collector": MarketCollectorService(),
+    market_timeframes = app_settings.runtime.trading.timeframes.ordered_unique()
+    services = {
+        "market_collector": MarketCollectorService(
+            symbols=app_settings.runtime.trading.symbols,
+            timeframes=market_timeframes,
+            config=app_settings.runtime.market_collector,
+        ),
         "feature_engine": FeatureEngineService(),
         "cost_monitor": CostMonitorService(app_settings.runtime.cost),
         "supervisor": SupervisorService(),
@@ -41,6 +46,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "decision_engine": DecisionEngineService(app_settings, MockLLMProvider()),
         "telegram_notifier": TelegramNotifierService(enabled=app_settings.runtime.notifications.send_trade_updates),
     }
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        await services["market_collector"].start()
+        try:
+            yield
+        finally:
+            await services["market_collector"].stop()
+            LOGGER.info("Market collector stopped")
+            engine.dispose()
+
+    app = FastAPI(title=app_settings.runtime.app.name, lifespan=lifespan)
+    app.state.settings = app_settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+    app.state.services = services
     app.include_router(health_router)
 
     @app.get("/", tags=["system"])
@@ -48,4 +69,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"name": app_settings.runtime.app.name, "environment": app_settings.env.environment}
 
     return app
-

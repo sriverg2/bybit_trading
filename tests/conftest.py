@@ -20,7 +20,9 @@ def test_settings(tmp_path: Path) -> Settings:
         api_host="127.0.0.1",
         api_port=8000,
     )
-    return Settings(env=env, runtime=RuntimeConfig())
+    runtime = RuntimeConfig()
+    runtime.market_collector.enabled = False
+    return Settings(env=env, runtime=runtime)
 
 
 @pytest.fixture
@@ -34,4 +36,3 @@ def db_session(test_settings: Settings):
     finally:
         session.close()
         engine.dispose()
-

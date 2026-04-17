@@ -32,7 +32,11 @@ def ready(request: Request) -> dict[str, object]:
         db_detail = str(exc)
 
     market_health = request.app.state.services["market_collector"].health()
-    overall_status = HealthStatus.OK if db_status == HealthStatus.OK else HealthStatus.DEGRADED
+    overall_status = (
+        HealthStatus.OK
+        if db_status == HealthStatus.OK and market_health.status == HealthStatus.OK
+        else HealthStatus.DEGRADED
+    )
     return {
         "status": overall_status.value,
         "database": db_status.value,
@@ -66,4 +70,3 @@ def metrics() -> Response:
 
     payload, content_type = render_metrics()
     return Response(content=payload, media_type=content_type)
-

@@ -15,7 +15,7 @@ The system is divided into deterministic trading components and constrained LLM 
 
 ## Service responsibilities
 ### market_collector
-Handles Bybit websocket ingestion, reconnects, and snapshot persistence.
+Handles Bybit V5 public market ingestion, REST bootstrap for recent candles, websocket reconnects, heartbeat/stale detection, and normalized snapshot exposure for downstream services.
 
 ### feature_engine
 Builds deterministic market summaries and indicators.
@@ -42,4 +42,5 @@ Maintains runtime state and emergency controls.
 - All trade decisions are persisted.
 - All model interactions are persisted.
 - Cost accounting is first-class.
+- Downstream services consume normalized market snapshots rather than raw exchange payloads.
 - No service may bypass risk_guard.
